@@ -1,0 +1,13 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.env
+
+# Data is downloaded by scripts, never committed. Keep the folder skeleton.
+data/**
+!data/**/
+!data/**/.gitkeep
