@@ -17,6 +17,16 @@ US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility*
 ([healthdata.gov `anag-cw7u`](https://healthdata.gov/d/anag-cw7u)), public domain as a U.S.
 Government work. Data is never committed; download scripts rebuild `data/` from source.
 
+```bash
+uv run smartops data        # download (481 MB, checked against SHA256SUMS) → ingest → clean → features
+uv run smartops baselines   # persistence and seasonal naive MAE on val and test
+```
+
+This writes `data/clean/beds_weekly.parquet` (one row per hospital per week),
+`data/clean/counts.json` (every count we report), and `data/processed/features.parquet`
+(the shared model inputs and next-week target). Decisions and numbers:
+[docs/steps/02-data.md](docs/steps/02-data.md).
+
 ## Results
 
 _Filled in as the project progresses: baseline vs model on held-out data, interval coverage,

@@ -11,3 +11,5 @@ __pycache__/
 data/**
 !data/**/
 !data/**/.gitkeep
+# The checksum of the raw download is committed so everyone can verify the same file.
+!data/raw/SHA256SUMS
