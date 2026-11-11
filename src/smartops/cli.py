@@ -10,7 +10,7 @@ Then:                  baselines  (persistence and seasonal naive MAE on val and
 from __future__ import annotations
 
 import argparse
-
+import json
 from smartops import __version__
 from smartops.config import PATHS
 
@@ -64,12 +64,52 @@ def _baselines(_: argparse.Namespace) -> None:
     score_baselines(PATHS.processed / FEATURES_PARQUET, PATHS.processed / "baselines.json")
 
 
+def _arima(args: argparse.Namespace) -> None:
+    from smartops.timeseries import score_arima
+
+    score_arima(
+        PATHS.processed / FEATURES_PARQUET,
+        PATHS.processed / "arima_predictions.parquet",
+        PATHS.processed / "arima_metrics.json",
+        order=(args.p, args.d, args.q),
+    )
+
+def _lightgbm(_: argparse.Namespace) -> None:
+    from smartops.lightgbm_model import score_lightgbm
+
+    score_lightgbm(
+        features_path=PATHS.processed / FEATURES_PARQUET,
+        predictions_path=PATHS.processed / "lightgbm_predictions.parquet",
+        metrics_path=PATHS.processed / "lightgbm_metrics.json",
+        model_path=PATHS.processed / "lightgbm_model.txt",
+    )
+
 def _data(args: argparse.Namespace) -> None:
     _download(args)
     _ingest(args)
     _clean(args)
     _features(args)
 
+def _deepar(_: argparse.Namespace) -> None:
+    from smartops.deepar_model import score_deepar
+
+    score_deepar(
+        features_path=PATHS.processed / FEATURES_PARQUET,
+        predictions_path=PATHS.processed / "deepar_predictions.parquet",
+        metrics_path=PATHS.processed / "deepar_metrics.json",
+        model_path=PATHS.processed / "deepar_model.pt",
+    )
+
+def _ladder(args: argparse.Namespace) -> None:
+    from smartops.ladder_models import run_ladder_models
+
+    metrics = run_ladder_models(
+        features_path=PATHS.processed / FEATURES_PARQUET,
+        predictions_path=PATHS.processed / "ladder_predictions.parquet",
+        metrics_path=PATHS.processed / "ladder_metrics.json",
+        mlflow_tracking_uri=args.mlflow_tracking_uri,
+    )
+    print(json.dumps(metrics, indent=2))
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -92,9 +132,27 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "baselines", help="persistence and seasonal naive MAE -> data/processed/baselines.json"
     ).set_defaults(func=_baselines)
+    p = sub.add_parser("arima", help="fit per-hospital ARIMA and score rolling val/test forecasts")
+    p.add_argument("--p", type=int, default=1, help="AR order (default: 1)")
+    p.add_argument("--d", type=int, default=1, help="differencing order (default: 1)")
+    p.add_argument("--q", type=int, default=1, help="MA order (default: 1)")
+    p.set_defaults(func=_arima)
     p = sub.add_parser("data", help="run download, ingest, clean and features in order")
     p.add_argument("--force", action="store_true", help="download again even if present")
     p.set_defaults(func=_data)
+    sub.add_parser(
+        "lightgbm",
+        help="fit global LightGBM and score validation/test forecasts",
+    ).set_defaults(func=_lightgbm)
+    sub.add_parser(
+    "deepar",
+    help="fit global DeepAR with Negative Binomial forecasts",).set_defaults(func=_deepar)
+    p = sub.add_parser(
+        "ladder",
+        help="fit Stage 1 momentum/linear and Stage 2 quantile MLP models; score validation only",
+    )
+    p.add_argument("--mlflow-tracking-uri", default=None, help="optional MLflow tracking URI")
+    p.set_defaults(func=_ladder)
     return parser
 
 
