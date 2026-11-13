@@ -18,9 +18,13 @@ them, and the ablation measures what that choice does.
 
 from __future__ import annotations
 
+import math
+from datetime import date, timedelta
 from pathlib import Path
 
 import duckdb
+import numpy as np
+import pandas as pd
 
 from smartops.config import TRAIN_START
 from smartops.data.clean import DataValidationError, period_sql
@@ -116,3 +120,143 @@ def build_features(clean_path: Path, out_path: Path) -> dict:
     for k, v in summary.items():
         print(f"  {v:>12,}  {k}")
     return summary
+
+
+NUMERIC_FEATURES = tuple(name for name in FEATURES if name != "state")
+INPUT_FEATURES = (*NUMERIC_FEATURES, "state")
+STAGE_NUMERIC_FEATURES = (
+    "momentum",
+    "slope_4w",
+    "mean_reversion_distance_8w",
+    "occupancy_rate_lag1",
+    "holiday_week",
+    "week_sin",
+    "week_cos",
+)
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (n - 1))
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> date:
+    last = (
+        date(year, month + 1, 1) - timedelta(days=1)
+        if month < 12
+        else date(year + 1, 1, 1) - timedelta(days=1)
+    )
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def _holiday_dates(year: int) -> set[date]:
+    # Federal holidays; observed dates are included when the holiday lands on a weekend.
+    fixed = [date(year, month, day) for month, day in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25))]
+    holidays = set(fixed)
+    holidays.update(
+        {
+            _nth_weekday(year, 1, 0, 3),
+            _nth_weekday(year, 2, 0, 3),
+            _last_weekday(year, 5, 0),
+            _nth_weekday(year, 9, 0, 1),
+            _nth_weekday(year, 10, 0, 2),
+            _nth_weekday(year, 11, 3, 4),
+        }
+    )
+    for day in fixed:
+        if day.weekday() == 5:
+            holidays.add(day - timedelta(days=1))
+        elif day.weekday() == 6:
+            holidays.add(day + timedelta(days=1))
+    return holidays
+
+
+def load_model_rows(
+    features_path: Path, history_path: Path | None = None, *, include_test: bool = False
+) -> pd.DataFrame:
+    """Build causal inputs; test rows require an explicit final-evaluation opt-in."""
+    periods = ["train", "val", "test"] if include_test else ["train", "val"]
+    df = pd.read_parquet(features_path, filters=[("period", "in", periods)])
+    required = {
+        "hospital_pk",
+        "origin_week",
+        "target_week",
+        "period",
+        "hospital_split",
+        "y",
+        "beds_lag1",
+        "beds_lag2",
+        *INPUT_FEATURES,
+    }
+    missing = sorted(required - set(df.columns))
+    if missing:
+        raise ValueError(f"features.parquet is missing columns: {missing}")
+
+    df = df.loc[df["period"].isin(periods) & df["hospital_split"].isin(["train", "holdout"])].copy()
+    for col in ("y", "beds_lag1", "beds_lag2", *NUMERIC_FEATURES):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ("origin_week", "target_week"):
+        df[col] = pd.to_datetime(df[col], errors="coerce")
+    df["change"] = df["y"] - df["beds_lag1"]
+    df["momentum"] = df["beds_lag1"] - df["beds_lag2"]
+    df["slope_4w"] = (
+        3 * df["beds_lag1"] + df["beds_lag2"] - df["beds_lag3"] - 3 * df["beds_lag4"]
+    ) / 10.0
+    df["occupancy_rate_lag1"] = df["beds_lag1"] / pd.to_numeric(
+        df["capacity_lag1"], errors="coerce"
+    ).replace(0, np.nan)
+    history_path = Path(
+        history_path or (Path(features_path).parent.parent / "clean" / "beds_weekly.parquet")
+    )
+    if history_path.exists():
+        history = pd.read_parquet(
+            history_path,
+            columns=["hospital_pk", "week", "beds_used"],
+            filters=[("week", "<=", df["origin_week"].max())],
+        )
+        history["week"] = pd.to_datetime(history["week"], errors="coerce")
+        history["beds_used"] = pd.to_numeric(history["beds_used"], errors="coerce")
+        history = history.sort_values(["hospital_pk", "week"])
+        gaps = history.groupby("hospital_pk")["week"].diff().dropna()
+        if not gaps.eq(pd.Timedelta(days=7)).all():
+            raise ValueError("Non-weekly clean history; cannot compute an 8-week mean")
+        history["mean_8w"] = history.groupby("hospital_pk", sort=False)["beds_used"].transform(
+            lambda values: values.rolling(8, min_periods=8).mean()
+        )
+        df = df.merge(
+            history[["hospital_pk", "week", "mean_8w"]],
+            left_on=["hospital_pk", "origin_week"],
+            right_on=["hospital_pk", "week"],
+            how="left",
+            validate="many_to_one",
+        ).drop(columns="week")
+        df["mean_reversion_distance_8w"] = df["beds_lag1"] - df["mean_8w"]
+        df = df.drop(columns="mean_8w")
+    else:
+        # The processed table itself contains origin-time observations on the weekly grid.
+        history = df[["hospital_pk", "origin_week", "beds_lag1"]].sort_values(
+            ["hospital_pk", "origin_week"]
+        )
+        gaps = history.groupby("hospital_pk")["origin_week"].diff().dropna()
+        if not gaps.eq(pd.Timedelta(days=7)).all():
+            raise ValueError("Non-weekly feature history; cannot compute an 8-week mean")
+        means = history.groupby("hospital_pk")["beds_lag1"].transform(
+            lambda values: values.rolling(8, min_periods=8).mean()
+        )
+        df["mean_reversion_distance_8w"] = df["beds_lag1"] - means.reindex(df.index)
+    dates_by_year = {year: _holiday_dates(year) for year in range(2019, 2032)}
+    df["holiday_week"] = [
+        int(
+            any(
+                day in dates_by_year.get(week.year, set())
+                for day in (week.date() + timedelta(days=offset) for offset in range(7))
+            )
+        )
+        if pd.notna(week)
+        else 0
+        for week in df["target_week"]
+    ]
+    df["week_sin"] = np.sin(2 * math.pi * (df["week_of_year"] - 1) / 52.0)
+    df["week_cos"] = np.cos(2 * math.pi * (df["week_of_year"] - 1) / 52.0)
+    return df

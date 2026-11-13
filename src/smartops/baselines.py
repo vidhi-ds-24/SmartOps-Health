@@ -16,6 +16,8 @@ from pathlib import Path
 
 import duckdb
 
+from smartops.tracking import tracked_experiment
+
 PERIODS = ("val", "test")
 SPLITS = ("train", "holdout")
 
@@ -29,6 +31,7 @@ def _f(x: float | None) -> str:
     return f"{'-':>10}" if x is None else f"{x:>10.2f}"
 
 
+@tracked_experiment("baselines")
 def score_baselines(features_path: Path, out_path: Path) -> dict:
     con = duckdb.connect()
     results = {}

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+
 from smartops import __version__
 from smartops.config import PATHS
 
@@ -64,41 +65,12 @@ def _baselines(_: argparse.Namespace) -> None:
     score_baselines(PATHS.processed / FEATURES_PARQUET, PATHS.processed / "baselines.json")
 
 
-def _arima(args: argparse.Namespace) -> None:
-    from smartops.timeseries import score_arima
-
-    score_arima(
-        PATHS.processed / FEATURES_PARQUET,
-        PATHS.processed / "arima_predictions.parquet",
-        PATHS.processed / "arima_metrics.json",
-        order=(args.p, args.d, args.q),
-    )
-
-def _lightgbm(_: argparse.Namespace) -> None:
-    from smartops.lightgbm_model import score_lightgbm
-
-    score_lightgbm(
-        features_path=PATHS.processed / FEATURES_PARQUET,
-        predictions_path=PATHS.processed / "lightgbm_predictions.parquet",
-        metrics_path=PATHS.processed / "lightgbm_metrics.json",
-        model_path=PATHS.processed / "lightgbm_model.txt",
-    )
-
 def _data(args: argparse.Namespace) -> None:
     _download(args)
     _ingest(args)
     _clean(args)
     _features(args)
 
-def _deepar(_: argparse.Namespace) -> None:
-    from smartops.deepar_model import score_deepar
-
-    score_deepar(
-        features_path=PATHS.processed / FEATURES_PARQUET,
-        predictions_path=PATHS.processed / "deepar_predictions.parquet",
-        metrics_path=PATHS.processed / "deepar_metrics.json",
-        model_path=PATHS.processed / "deepar_model.pt",
-    )
 
 def _ladder(args: argparse.Namespace) -> None:
     from smartops.ladder_models import run_ladder_models
@@ -110,6 +82,53 @@ def _ladder(args: argparse.Namespace) -> None:
         mlflow_tracking_uri=args.mlflow_tracking_uri,
     )
     print(json.dumps(metrics, indent=2))
+
+
+def _audit(args: argparse.Namespace) -> None:
+    from smartops.audit import run_audit
+
+    print(
+        json.dumps(
+            run_audit(
+                PATHS.processed, repair_tracking=args.repair_tracking, backfill=args.backfill
+            ),
+            indent=2,
+        )
+    )
+
+
+def _final_test(args: argparse.Namespace) -> None:
+    import mlflow
+    import pandas as pd
+
+    from smartops.audit import audit_mlflow, evaluate_saved
+    from smartops.ladder_models import run_final_test
+    from smartops.tracking import experiment_run, log_metrics_tree
+
+    metrics = run_final_test(
+        PATHS.processed / FEATURES_PARQUET,
+        PATHS.processed / "ladder_test_predictions.parquet",
+        PATHS.processed / "ladder_test_metrics.json",
+        mlflow_tracking_uri=args.mlflow_tracking_uri,
+    )
+    output = PATHS.processed / "final_test"
+    pd.json_normalize(
+        [
+            dict(group=group, model=model, **score)
+            for group, models in metrics["groups"].items()
+            for model, score in models.items()
+        ]
+    ).to_csv(output / "metrics.csv", index=False)
+    with experiment_run("final-test-comparison", args.mlflow_tracking_uri):
+        report = evaluate_saved(PATHS.processed, output, period="test")
+        mlflow.set_tag("ladder_test_run_id", metrics["run_id"])
+        log_metrics_tree(report["official"], "official")
+        mlflow.log_artifact(str(output / "evaluation.json"))
+        mlflow.log_artifact(str(output / "evaluation_rows.parquet"))
+        mlflow.log_artifact(str(output / "metrics.csv"))
+    audit_mlflow(PATHS.processed, PATHS.processed / "audit", args.mlflow_tracking_uri)
+    print(json.dumps(metrics, indent=2))
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -132,27 +151,30 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "baselines", help="persistence and seasonal naive MAE -> data/processed/baselines.json"
     ).set_defaults(func=_baselines)
-    p = sub.add_parser("arima", help="fit per-hospital ARIMA and score rolling val/test forecasts")
-    p.add_argument("--p", type=int, default=1, help="AR order (default: 1)")
-    p.add_argument("--d", type=int, default=1, help="differencing order (default: 1)")
-    p.add_argument("--q", type=int, default=1, help="MA order (default: 1)")
-    p.set_defaults(func=_arima)
     p = sub.add_parser("data", help="run download, ingest, clean and features in order")
     p.add_argument("--force", action="store_true", help="download again even if present")
     p.set_defaults(func=_data)
-    sub.add_parser(
-        "lightgbm",
-        help="fit global LightGBM and score validation/test forecasts",
-    ).set_defaults(func=_lightgbm)
-    sub.add_parser(
-    "deepar",
-    help="fit global DeepAR with Negative Binomial forecasts",).set_defaults(func=_deepar)
     p = sub.add_parser(
         "ladder",
-        help="fit Stage 1 momentum/linear and Stage 2 quantile MLP models; score validation only",
+        help="fit momentum, linear, ladder LightGBM and quantile MLP; score validation only",
     )
     p.add_argument("--mlflow-tracking-uri", default=None, help="optional MLflow tracking URI")
     p.set_defaults(func=_ladder)
+    p = sub.add_parser("final-test", help="score validation-selected ladder models on final test")
+    p.add_argument("--mlflow-tracking-uri", default=None, help="optional MLflow tracking URI")
+    p.set_defaults(func=_final_test)
+    p = sub.add_parser("audit", help="audit validation rows, temporal leakage and MLflow runs")
+    p.add_argument(
+        "--repair-tracking",
+        action="store_true",
+        help="correct runs explicitly tagged FAILED but marked FINISHED",
+    )
+    p.add_argument(
+        "--backfill",
+        action="store_true",
+        help="import saved experiments as explicitly labelled historical artifacts",
+    )
+    p.set_defaults(func=_audit)
     return parser
 
 
