@@ -140,7 +140,14 @@ def _hospitals_sql() -> str:
 def _grid_sql() -> str:
     statuses = ", ".join(f"coalesce(r.{n}_status, 'not_reported') AS {n}_status" for n in MEASURES)
     values = ", ".join(f"r.{n}, r.{n}_filled" for n in MEASURES)
-    attrs = ", ".join(f"h.{c}" for c in HOSPITAL_ATTRS)
+    # Attributes must be known at this week, including on inserted gap rows.
+    # The hospital summary uses latest values for display only, never as features.
+    attrs = ", ".join(
+        f"last_value(r.{c} IGNORE NULLS) OVER "
+        f"(PARTITION BY w.hospital_pk ORDER BY w.week "
+        f"ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS {c}"
+        for c in HOSPITAL_ATTRS
+    )
     return f"""
         CREATE TABLE beds_weekly AS
         WITH weeks AS (
