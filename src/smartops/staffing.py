@@ -528,3 +528,54 @@ def run_staffing(predictions_path, out_dir, levels=STAFFING_LEVELS) -> dict:
     calib.to_csv(out_dir / "calibration.csv", index=False)
     costs.to_csv(out_dir / "staffing_costs.csv", index=False)
     return {"calibration": calib, "costs": costs}
+
+
+# =======================================================================================
+# Stage 5: the single final test run.
+# =======================================================================================
+
+
+def final_test_groups(
+    validation_predictions: pd.DataFrame, test_predictions: pd.DataFrame
+) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """Calibration rows and evaluation groups for the one final test run (decision A2).
+
+    Calibration = ALL validation rows (training and unseen hospitals): with the test period
+    held out, every validation week can teach the margins and the MLP's calibration. Each
+    test group is then scored once, with nothing learned from test.
+    """
+    test = test_predictions.loc[test_predictions["period"].eq("test")]
+    evaluation = {
+        "train_hospitals": test.loc[test["hospital_split"].eq("train")],
+        "unseen_hospitals": test.loc[test["hospital_split"].eq("holdout")],
+    }
+    return validation_predictions, evaluation
+
+
+def run_staffing_test(
+    validation_predictions_path, test_predictions_path, out_dir, levels=STAFFING_LEVELS
+) -> dict:
+    """Final test: learn margins and calibration on validation, score test once.
+
+    Both prediction files must come from the SAME fitted models. `smartops final-test`
+    refits the ladder and writes them side by side:
+        data/processed/final_test/selection_predictions.parquet  (validation)
+        data/processed/ladder_test_predictions.parquet           (test)
+    Writes calibration.csv and staffing_costs.csv to `out_dir`, like run_staffing().
+    """
+    from pathlib import Path
+
+    validation = pd.read_parquet(validation_predictions_path)
+    if validation["period"].eq("test").any():
+        # The calibration file must never contain test rows; that would learn from test.
+        raise ValueError("validation predictions contain test rows")
+    calibration, evaluation = final_test_groups(validation, pd.read_parquet(test_predictions_path))
+    # allow_test=True is the one deliberate place the test period is scored.
+    costs = compare_staffing(calibration, evaluation, levels, allow_test=True)
+    calib = calibration_table(evaluation, levels, calibration=calibration)
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    calib.to_csv(out_dir / "calibration.csv", index=False)
+    costs.to_csv(out_dir / "staffing_costs.csv", index=False)
+    return {"calibration": calib, "costs": costs}

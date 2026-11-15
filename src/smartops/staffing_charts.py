@@ -41,7 +41,8 @@ LABELS = {
 # Reliability chart: raw vs calibrated MLP.
 VERSIONS = {"calibrated": ("#2a78d6", "Calibrated"), "raw": ("#1baf7a", "Raw")}
 GROUPS = {
-    "train_hospitals_eval_half": "Training hospitals (scored half)",
+    "train_hospitals_eval_half": "Training hospitals (scored half)",  # validation runs
+    "train_hospitals": "Training hospitals",  # final test run (all training hospitals)
     "unseen_hospitals": "Unseen hospitals",
 }
 

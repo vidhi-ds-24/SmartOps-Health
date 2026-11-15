@@ -239,3 +239,41 @@ def test_calibrated_mlp_is_compared_alongside_the_raw_one():
     # Its correction is reported like any other margin.
     calibrated = table.loc[table["plan"].eq("quantile_mlp_calibrated")]
     assert calibrated["margin_beds_at_100_bed_hospital"].notna().all()
+
+
+# ---------------------------------------------------------------------------------------
+# Stage 5: the single final test run.
+# ---------------------------------------------------------------------------------------
+
+
+def _split_rows(rng, period, n=4000):
+    rows = _toy_predictions(rng, n=n, period=period)
+    rows["hospital_split"] = np.where(np.arange(n) % 5 == 0, "holdout", "train")
+    rows["quantile_mlp_p71.4"] = rows["beds_lag1"] * (1 + 0.566 * 0.05)
+    return rows
+
+
+def test_final_test_run_learns_on_validation_and_scores_test(tmp_path):
+    from smartops.staffing import run_staffing_test
+
+    rng = np.random.default_rng(11)
+    _split_rows(rng, "val").to_parquet(tmp_path / "val.parquet")
+    _split_rows(rng, "test").to_parquet(tmp_path / "test.parquet")
+    result = run_staffing_test(
+        tmp_path / "val.parquet", tmp_path / "test.parquet", tmp_path / "out"
+    )
+    costs = result["costs"]
+    assert set(costs["group"]) == {"train_hospitals", "unseen_hospitals"}
+    assert (tmp_path / "out" / "staffing_costs.csv").exists()
+    assert (tmp_path / "out" / "calibration.csv").exists()
+
+
+def test_final_test_run_refuses_test_rows_in_the_calibration_file(tmp_path):
+    from smartops.staffing import run_staffing_test
+
+    rng = np.random.default_rng(12)
+    leaky = pd.concat([_split_rows(rng, "val"), _split_rows(rng, "test")])
+    leaky.to_parquet(tmp_path / "val.parquet")
+    _split_rows(rng, "test").to_parquet(tmp_path / "test.parquet")
+    with pytest.raises(ValueError, match="test rows"):
+        run_staffing_test(tmp_path / "val.parquet", tmp_path / "test.parquet", tmp_path / "out")

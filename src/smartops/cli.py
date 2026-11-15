@@ -5,6 +5,7 @@ project can be reproduced end to end without opening a notebook.
 
 Data stage, in order:  download -> ingest -> clean -> features   (or `data` to run all four)
 Then:                  baselines  (persistence and seasonal naive MAE on val and test)
+Staffing (Step 4):     staffing   (validation)  ->  final-test  ->  staffing --test
 """
 
 from __future__ import annotations
@@ -130,6 +131,34 @@ def _final_test(args: argparse.Namespace) -> None:
     print(json.dumps(metrics, indent=2))
 
 
+def _staffing(args: argparse.Namespace) -> None:
+    """Staffing cost and calibration (Step 4). Validation by default; --test scores test once.
+
+    Validation reads the `ladder` predictions and writes data/processed/staffing/validation/.
+    --test reads the validation and test predictions that `final-test` wrote from the SAME
+    fitted models, learns margins and calibration on validation only, scores test, and writes
+    data/processed/staffing/test/. Both also draw the two slide charts.
+    """
+    from smartops.staffing import run_staffing, run_staffing_test
+    from smartops.staffing_charts import staffing_charts
+
+    if args.test:
+        out = PATHS.processed / "staffing" / "test"
+        run_staffing_test(
+            PATHS.processed / "final_test" / "selection_predictions.parquet",
+            PATHS.processed / "ladder_test_predictions.parquet",
+            out,
+        )
+        charts = staffing_charts(out, period_label="Test period (Jul 2023 - Apr 2024)")
+    else:
+        out = PATHS.processed / "staffing" / "validation"
+        run_staffing(PATHS.processed / "ladder_predictions.parquet", out)
+        charts = staffing_charts(out, period_label="Validation, preliminary")
+    print(f"wrote {out}/calibration.csv, staffing_costs.csv")
+    for chart in charts:
+        print(f"wrote {chart}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="smartops", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -163,6 +192,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("final-test", help="score validation-selected ladder models on final test")
     p.add_argument("--mlflow-tracking-uri", default=None, help="optional MLflow tracking URI")
     p.set_defaults(func=_final_test)
+    p = sub.add_parser(
+        "staffing",
+        help="staffing cost + calibration + charts (validation; --test after final-test)",
+    )
+    p.add_argument(
+        "--test",
+        action="store_true",
+        help="score the test period once, using final-test's validation and test predictions",
+    )
+    p.set_defaults(func=_staffing)
     p = sub.add_parser("audit", help="audit validation rows, temporal leakage and MLflow runs")
     p.add_argument(
         "--repair-tracking",
