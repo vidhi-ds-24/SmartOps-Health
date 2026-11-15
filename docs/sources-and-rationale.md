@@ -1,0 +1,198 @@
+# Sources and rationale
+
+*As of 2026-11-14. Covers the uncertainty and staffing work (`src/smartops/staffing.py`).*
+
+Every outside number and method in the uncertainty and staffing work comes from a source
+listed here, with the reason we used it and what it changed in the model. Use it when
+building slides, writing the final doc, and answering "where did that number come from?"
+in Q&A.
+
+The **Status** column says how far each citation has been checked:
+
+- **Read in full text**: we read the passage ourselves.
+- **Secondary**: we only saw it quoted elsewhere.
+- **From memory**: a standard reference, cited without opening it.
+
+Anything other than "read in full text" must be checked before it goes on a slide (see
+[Before the slides](#before-the-slides-citations-to-verify)).
+
+## At a glance
+
+| Source | What we took from it | Where it lives in the project | Status |
+| --- | --- | --- | --- |
+| Newsvendor model (classic operations research) | Staff to the b/(b+h) quantile of the forecast | `critical_ratio()` in `staffing.py` | Standard result; any OR textbook |
+| [Ban & Rudin (2019), *Operations Research*](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf) | Agency nurse = 2.5x regular cost; 1 nurse per 5 patients; ER staffing as a newsvendor | `AGENCY_MULTIPLE`, `PATIENTS_PER_NURSE` | Read in full text (Section 5) |
+| [US DOL Fact Sheet 17N](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses) | Overtime pay at 1.5x regular rate | Cost-ratio scenario 1.5 : 1 | Secondary (1.5x is the federal rule; confirm wording) |
+| [CEPR travel-nurse pay analysis](https://cepr.net/?p=13101); [Advisory Board, Dec 2022](https://www.advisory.com/daily-briefing/2022/12/20/travel-nurse-pay) | Pandemic travel-nurse pay about 3x staff pay | Cost-ratio scenario 3 : 1 | Secondary; not peer reviewed |
+| [Needleman et al. (2011), *NEJM*](https://www.nmlegis.gov/handouts/LHHS%20081312%20Item%200%20NEJM%20Nurse%20Staffing.pdf) | Under-target RN staffing linked to higher mortality | Patient-safety scenario 9 : 1 (judgement, no dollar figure) | Secondary |
+| [BLS OEWS, RN wages (SOC 29-1141)](https://www.bls.gov/oes/current/oes291141.htm) | Mean RN wage about $47.32/hour (May 2024) | `RN_HOURLY_WAGE_USD` | Secondary; verify on bls.gov |
+| California nurse-ratio law (Title 22) | 1 nurse per 5 patients on medical-surgical units | Backs `PATIENTS_PER_NURSE` | From memory |
+| [Halfin & Whitt (1981), *Operations Research*](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) | Square-root staffing: safety capacity grows with the square root of load | Main comparator margin in `staffing.py` | From memory |
+| Koenker & Bassett (1978), *Econometrica* | Quantile regression and the pinball loss | The MLP's training loss in `ladder_models.py` | From memory |
+| [Green, Savin & Savva (2013), *Management Science*](https://pubsonline.informs.org/doi/10.1287/mnsc.2013.1713) | Nurse staffing as a newsvendor ("Nursevendor") | Related work only; no numbers used | Paywalled; not read |
+
+## Staffing decision: the newsvendor rule and the 2.5 : 1 cost ratio
+
+We judge a forecast's staffing value by total cost, using the newsvendor rule with Ban &
+Rudin's published cost ratio. At 2.5 : 1 this means staffing to the 71st percentile of the
+forecast.
+
+**What it is.** Each week a hospital can make two mistakes:
+
+- **Short** (more patients than planned): costs b per bed, because agency nurses fill the gap.
+- **Idle** (fewer patients than planned): costs h per bed, because regular nurses are paid for empty beds.
+
+The cheapest plan is the forecast quantile at the critical ratio:
+
+```math
+r^{*} = \frac{b}{b+h}, \qquad b = 2.5,\; h = 1 \;\Rightarrow\; r^{*} = \frac{2.5}{3.5} \approx 0.714
+```
+
+**Where the 2.5 comes from.** [Ban & Rudin (2019)](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf),
+Section 5, staff a UK emergency room as a newsvendor. They assume "the hourly wage of an
+agency nurse is 2.5 times that of a regular nurse ... our assumption is a modest estimate".
+
+We use their formula exactly (b = 2.5, h = 1) because it is citable. A total-cost version,
+in which being short costs only the extra above the regular rate, would give 1.5 : 1 (the
+60th percentile). We note it as an alternative, not our main result.
+
+**Why we needed it.** The original staffing check asked only "does the MLP run short less
+often than persistence plus a fixed margin?". Both rules aim at about 10% shortfalls, so
+that comparison was close to a coin flip (10.3% vs 9.8% on test). It also ignored that the
+MLP ran short by half as many beds and left about 12% fewer beds idle.
+
+**How it makes the model better.** It turns the MLP's uncertainty into a decision a staffing
+coordinator can act on: one number per hospital-week. It also gives every model one fair
+score, cost, that counts both mistakes.
+
+It is implemented in `critical_ratio()` and `staffing_cost()` in `src/smartops/staffing.py`.
+A test simulates 200,000 weeks and confirms that the 71st percentile beats staffing 10
+points lower, 10 points higher, or at the median.
+
+## Cost-ratio scenarios: why we sweep instead of picking one number
+
+The true short-to-idle cost differs by hospital and year. So we test a range of ratios and
+mark four sourced scenarios on the curve, which shows where the MLP starts beating the
+baseline.
+
+| Scenario | Short : idle | Staff to the forecast's | Source | Why it is on the curve |
+| --- | --- | --- | --- | --- |
+| Gap covered by staff overtime | 1.5 : 1 | 60th percentile | [US DOL Fact Sheet 17N](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses): hourly RNs get overtime, paid at 1.5x | Cheapest realistic way to cover a shortfall |
+| Gap covered by agency nurses | 2.5 : 1 | 71st | [Ban & Rudin (2019)](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf) | Our main, published assumption |
+| Pandemic-peak travel nurses | about 3 : 1 | 75th | [Advisory Board](https://www.advisory.com/daily-briefing/2022/12/20/travel-nurse-pay): about $150/hr in winter 2022, roughly 3x staff pay; [CEPR](https://cepr.net/?p=13101): weekly travel pay peaked 148% above staff pay | Our data covers 2020-2024, including that peak |
+| Patient-safety stance | 9 : 1 | 90th | [Needleman et al. (2011)](https://www.nmlegis.gov/handouts/LHHS%20081312%20Item%200%20NEJM%20Nurse%20Staffing.pdf): under-target RN staffing linked to higher mortality | A judgement call, not a price; it is what the MLP's p90 does today |
+
+**How it helps.**
+
+- A single number would make our conclusion depend on one contestable assumption. The sweep
+  shows whether the result holds across every plausible ratio.
+- The break-even point tells a hospital when the model is worth using.
+- The published models staff near the 70th percentile, so our earlier p90-only check was a
+  stricter stance than the literature takes.
+
+## Turning beds into dollars
+
+One occupied bed costs about $1,590 a week to staff with regular nurses. We use this only to
+express results in dollars; it can never change which model wins.
+
+```math
+\text{cost per bed-week} = \frac{168 \text{ hours}}{5 \text{ patients per nurse}} \times \$47.32 \text{ per hour} \approx \$1{,}590
+```
+
+- **168 hours:** an occupied bed needs nursing around the clock (24 x 7).
+- **5 patients per nurse:** the ratio [Ban & Rudin (2019)](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf)
+  assume. It is also California's legal minimum for medical-surgical units (Title 22; cited
+  from memory, verify).
+- **$47.32 per hour:** US registered nurse mean wage, BLS Occupational Employment and Wage
+  Statistics, May 2024 ($98,430 a year / 2,080 hours). So far seen only on
+  [secondary sites](https://bls-wages.pages.dev/occupation/registered-nurses/); confirm on
+  [bls.gov](https://www.bls.gov/oes/current/oes291141.htm).
+
+**Why it cannot change the winner.** The conversion multiplies short and idle costs by the
+same factor, so every model's cost is scaled equally. Bed-weeks answer "which model is
+better"; dollars answer "how much is it worth", for slides and interviews.
+
+It is a deliberate proxy that ignores shift granularity, skill mix and benefits. It is
+implemented in `bed_week_cost_usd()` in `staffing.py`.
+
+## A fair baseline: square-root staffing
+
+The comparator is "forecast plus a safety margin that grows with the square root of hospital
+size", the classic square-root staffing rule. It was the strongest simple rule we tested, so
+beating it means something.
+
+**What it is.** [Halfin & Whitt (1981)](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567)
+showed that a service system with load R needs safety capacity proportional to the square
+root of R, not to R itself. A bed census behaves roughly like a count of patients, whose
+week-to-week swings also grow with the square root of its size.
+
+The margin is k x sqrt(last week's beds), with one number k per staffing level. It is
+learned from forecast errors on half of the training hospitals, and every model is scored on
+the other half.
+
+**Why we needed it.** We first tried a margin set as a percentage of last week's beds. Small
+hospitals swing a lot in percentage terms (going from 3 to 5 beds is +67%). So one shared
+percentage, about 20% at the 90th percentile, made large hospitals hugely over-staffed.
+Against that weak baseline the MLP looked 55% cheaper, an artifact we rejected.
+
+The table shows cost at the 90th-percentile staffing level for persistence plus each margin
+shape (validation, held-out half of training hospitals; lower is better):
+
+| Margin shape | Cost (idle-bed-weeks per hospital-week) | Verdict |
+| --- | --- | --- |
+| Percentage of last week's beds | 24.2 | Rejected: over-staffs large hospitals |
+| Fixed number of beds (README's original 7.3) | 15.7 | Too big for small hospitals |
+| Separate margin per size band (10 bands) | 12.7 | Kept as robustness check |
+| **Square root of beds** | **12.6** | **Main comparator** |
+
+**How it makes the result better.** It makes the claim honest. On validation (preliminary):
+
+- The MLP's own 90th percentile is about 15% cheaper than the square-root baseline.
+- LightGBM plus the same margin is about 10% cheaper.
+- The size-band check agrees within a point, so the result does not hinge on the
+  square-root assumption.
+
+It is implemented as `learn_margin()` and `margin_plan()` in `staffing.py`.
+
+## Methods underneath the models
+
+Two standard forecasting ideas sit under the whole ladder: the pinball loss that trains the
+MLP's quantiles, and the persistence baseline every model is scored against.
+
+**Pinball (quantile) loss, Koenker & Bassett (1978), *Econometrica*** (from memory). For a
+target quantile q and error e = actual - prediction, the loss is max(q x e, (q - 1) x e).
+
+- At q = 0.9, under-predicting costs 9 times more than over-predicting, so the model learns
+  a 90th percentile, not an average.
+- This is what lets the MLP output p10/p50/p90 in one network, and the full 5th-95th ladder
+  after retraining.
+- It connects directly to the newsvendor: the pinball loss at q is the newsvendor cost at
+  critical ratio q, so training and decision use the same yardstick.
+
+**Persistence baseline and skill score** (standard forecasting practice, e.g. Hyndman &
+Athanasopoulos, *Forecasting: Principles and Practice*; from memory).
+
+- "Next week = this week" is the baseline to beat.
+- Skill = 1 - model MAE / persistence MAE, on identical rows.
+- Persistence is hard to beat here because occupancy changes far less week to week than it
+  differs between hospitals. That is why the ladder predicts the change from last week
+  rather than the bed count.
+
+## Before the slides: citations to verify
+
+Six citations are not yet checked against the original. Tick each once someone has opened it.
+
+- [ ] **BLS wage:** open [the OEWS table for SOC 29-1141](https://www.bls.gov/oes/current/oes291141.htm)
+      and confirm the May 2024 mean hourly wage ($47.32). Update `RN_HOURLY_WAGE_USD` if it differs.
+- [ ] **Halfin & Whitt (1981):** confirm title, volume and pages on the
+      [INFORMS page](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) before quoting it.
+- [ ] **Koenker & Bassett (1978):** confirm the *Econometrica* reference for the pinball loss.
+- [ ] **California Title 22 nurse ratio:** confirm 1 : 5 for medical-surgical units, or drop
+      the mention and keep Ban & Rudin alone.
+- [ ] **DOL overtime:** confirm the 1.5x wording on the
+      [fact sheet](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses), or cite
+      29 U.S.C. 207 instead.
+- [ ] **Travel-nurse figures:** label them "industry reports" on any slide; they are not peer reviewed.
+
+Validation numbers in this file are preliminary. The final cost results come from the single
+test run, after the MLP is retrained to the full quantile ladder.

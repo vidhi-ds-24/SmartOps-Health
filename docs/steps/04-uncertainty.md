@@ -1,0 +1,93 @@
+# Step 4: uncertainty and staffing cost (runbook)
+
+*Status as of 2026-11-14 evening. Owner: Vidhi. Nothing here is committed yet. Madhav's push
+(9a078cc) is already pulled into the local `models_backup`.*
+
+The quantile MLP's uncertainty is turned into a staffing plan and scored by cost against a
+square-root safety-margin baseline. On validation (preliminary, 3-level MLP), the MLP's 90th
+percentile is about 15% cheaper than the baseline and LightGBM plus the same margin about
+10% cheaper. The MLP is well calibrated: each level is within about 2 points of its nominal
+share. Sources and reasoning: [sources-and-rationale.md](../sources-and-rationale.md).
+
+## Done (uncommitted, in the working tree)
+
+| File | What it holds |
+| --- | --- |
+| `src/smartops/staffing.py` | Cost math (newsvendor, 2.5 : 1, dollars); hospital-half split; square-root and size-band margins; `compare_staffing`; `calibration_table`; `run_staffing`; `STAFFING_LEVELS` (20 levels incl. exactly 71.43%) |
+| `src/smartops/staffing_charts.py` | `cost_saving.png` and `reliability.png` from the CSVs `run_staffing` writes |
+| `tests/test_staffing.py` | 14 tests; full suite 48 passed |
+| `docs/sources-and-rationale.md` | Every source used, why, and how it helps; citation checklist |
+
+Validation outputs (not in git): `data/processed/staffing/validation/` holds
+`calibration.csv`, `staffing_costs.csv`, `cost_saving.png`, `reliability.png`.
+
+## Decisions taken (2026-11-14)
+
+1. Staffing usefulness = total cost, newsvendor rule, Ban & Rudin's 2.5 : 1 (staff to 71.43%).
+2. Sweep all cost ratios; mark overtime 1.5 : 1, agency 2.5 : 1, travel 3 : 1, safety 9 : 1.
+3. Results in bed-weeks and dollars ($1,590 per bed-week: 168 h / 5 patients x $47.32).
+4. Comparators: persistence and LightGBM, each plus a square-root margin (size bands as a
+   robustness check). The percentage margin was rejected (it over-staffs large hospitals).
+5. Margins learned on one hash-half of training hospitals, scored on the other half and on
+   unseen hospitals. Final test: margins learned on all of validation, test scored once.
+6. MLP extended in place (Madhav's model): 3 outputs become 20 (`STAFFING_LEVELS`). No
+   interpolation between levels.
+7. Exploratory models (DeepAR, ARIMA, old LightGBM) deleted; disclosure is one sentence,
+   since nothing changed after the early test check.
+8. Mac deadlock fix: run PyTorch single-threaded on macOS (code fix, not an env variable).
+
+## Tomorrow, in order
+
+**1. Pull Madhav's push and make the branch.**
+
+```bash
+# Madhav's push is already pulled (9a078cc); just branch from here.
+git checkout -b step-04-uncertainty
+uv sync --locked && uv run pytest
+git add src/smartops/staffing.py src/smartops/staffing_charts.py tests/test_staffing.py docs/
+git commit -m "Step 4 (part 1): staffing cost, square-root baseline, calibration, charts"
+```
+
+Do not `git add` `mlruns/` (not yet gitignored) or anything under `data/`.
+
+**2. Mac deadlock fix (in `ladder_models.py`, `_seed_everything`).** LightGBM and PyTorch
+each load their own OpenMP library on macOS and deadlock (diagnosed 2026-11-14). Replace
+`torch.set_num_threads(4)` with `torch.set_num_threads(1 if sys.platform == "darwin" else 4)`
+and a comment saying why. Until then, run with
+`DYLD_LIBRARY_PATH="$(uv run python -c 'import torch,os;print(os.path.dirname(torch.__file__)+"/lib")')"`.
+
+**3. Stage 3: MLP from 3 to 20 outputs (in `ladder_models.py`).**
+
+- `QUANTILES = STAFFING_LEVELS`, imported from `smartops.staffing`.
+- `QuantileMLP`: final layer outputs `len(QUANTILES)`. Keep crossing impossible: the median
+  output is raw; each level above is the previous one plus a softplus step, and each level
+  below is the previous one minus a softplus step (Madhav's 3-output trick, extended).
+- Prediction columns: one per level, named with `level_column(level)`; keep
+  `quantile_mlp = quantile_mlp_p50`, so every existing metric still works.
+- Same change in the final-test path (`_score_final_models`).
+- Run `uv run smartops ladder`, then check that MAE and 80% coverage moved only by
+  hundredths.
+
+**4. Stage 4 rerun (validation).**
+
+```bash
+uv run python -c "from smartops.staffing import run_staffing; run_staffing('data/processed/ladder_predictions.parquet', 'data/processed/staffing/validation')"
+uv run python -c "from smartops.staffing_charts import staffing_charts; staffing_charts('data/processed/staffing/validation')"
+```
+
+Check the reliability chart for all 20 levels. If any level is off by more than about 3
+points, decide whether to recalibrate on validation (a team decision; not built).
+
+**5. Stage 5: test, once.** Still to write: a `smartops staffing` CLI command plus a test
+mode for `run_staffing` (margins from all validation rows, `allow_test=True`). Then run
+`final-test` once, then staffing on test, then update the README tables and add the
+disclosure line.
+
+## Open items
+
+- [ ] Six citations to verify before slides (see the checklist in `sources-and-rationale.md`).
+- [x] `mlruns/` gitignored (Madhav's push).
+- [ ] Team call: Madhav committed fitted models to git (`models/<id>/`, incl. a `.pkl`): keep or gitignore?
+- [ ] README test table still shows the OLD models' test results (4.414); replace after the single Stage 5 test run.
+- [ ] README: Mac users need `brew install libomp` for LightGBM.
+- [ ] Charts have no automated test; check them by eye after each run.
