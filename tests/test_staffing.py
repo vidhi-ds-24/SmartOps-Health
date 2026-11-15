@@ -197,3 +197,45 @@ def test_calibration_table_on_a_perfectly_calibrated_forecast():
     table = calibration_table({"eval": frame})
     assert list(table["level"]) == [0.1, 0.5, 0.9]  # missing levels skipped, not invented
     assert table["gap_points"].abs().max() < 1.0
+
+
+# ---------------------------------------------------------------------------------------
+# Option (b): conformal calibration of the MLP's quantiles.
+# ---------------------------------------------------------------------------------------
+
+
+def _biased_mlp_rows(rng, n):
+    # Demand ~ Normal(100, 10) in 100-bed hospitals. The "MLP" 90th percentile is 5 beds too
+    # low (z = 1.28 - 0.5 = 0.78), so raw it only covers about 78% of weeks instead of 90%.
+    y = rng.normal(100, 10, n)
+    return pd.DataFrame(
+        {
+            "y": y,
+            "beds_lag1": 100.0,
+            "lightgbm": 100.0,
+            "quantile_mlp_p90": 100 + 1.2816 * 10 - 5,
+        }
+    )
+
+
+def test_calibration_repairs_a_biased_quantile():
+    rng = np.random.default_rng(7)
+    calibration, evaluation = _biased_mlp_rows(rng, 20_000), _biased_mlp_rows(rng, 20_000)
+    table = calibration_table({"eval": evaluation}, levels=[0.9], calibration=calibration)
+    raw = table.loc[table["version"].eq("raw"), "observed_share_below"].item()
+    fixed = table.loc[table["version"].eq("calibrated"), "observed_share_below"].item()
+    assert raw < 0.80  # the bias is real
+    assert fixed == pytest.approx(0.9, abs=0.01)  # learned on other rows, holds on these
+
+
+def test_calibrated_mlp_is_compared_alongside_the_raw_one():
+    rng = np.random.default_rng(8)
+    rows = _toy_predictions(rng)
+    half = calibration_half(rows["hospital_pk"])
+    table = compare_staffing(
+        rows.loc[half.eq("calibrate")], {"eval": rows.loc[half.eq("evaluate")]}, levels=[0.9]
+    )
+    assert {"quantile_mlp", "quantile_mlp_calibrated"} <= set(table["plan"])
+    # Its correction is reported like any other margin.
+    calibrated = table.loc[table["plan"].eq("quantile_mlp_calibrated")]
+    assert calibrated["margin_beds_at_100_bed_hospital"].notna().all()

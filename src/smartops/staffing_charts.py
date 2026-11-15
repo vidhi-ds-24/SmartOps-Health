@@ -10,9 +10,11 @@ Where this sits in the pipeline:
 
 matplotlib is a dev dependency, so it is imported inside the function: the pipeline itself
 never needs it. Static PNGs, light background: these are for slides, not an interactive page.
-Colors: the first two slots of a color-vision-validated categorical palette (blue, orange;
-checked with the dataviz validator: CVD Delta E 24.7, contrast >= 3:1). Every series is also
-direct-labeled, so identity never depends on color alone.
+Colors: the first three slots of a color-vision-validated categorical palette (blue, orange,
+aqua; dataviz validator, all pairs: worst CVD Delta E 9.2). Aqua is below 3:1 contrast on the
+light surface, so every series is also direct-labeled: identity never depends on color alone.
+Color follows the entity across both charts: blue = calibrated MLP, orange = LightGBM + margin,
+aqua = raw (uncalibrated) MLP.
 """
 
 from __future__ import annotations
@@ -29,8 +31,15 @@ INK = "#0b0b0b"
 INK_2 = "#52514e"
 MUTED = "#898781"
 GRID = "#e1e0d9"
-SERIES = {"quantile_mlp": "#2a78d6", "lightgbm_plus_sqrt_margin": "#eb6834"}
-LABELS = {"quantile_mlp": "Quantile MLP", "lightgbm_plus_sqrt_margin": "LightGBM + margin"}
+# Cost chart: the calibrated MLP (team decision b) vs the best margin comparator. The raw MLP
+# is within 0.2 points of the calibrated one on cost, so it stays in the CSV, not the chart.
+SERIES = {"quantile_mlp_calibrated": "#2a78d6", "lightgbm_plus_sqrt_margin": "#eb6834"}
+LABELS = {
+    "quantile_mlp_calibrated": "Quantile MLP (calibrated)",
+    "lightgbm_plus_sqrt_margin": "LightGBM + margin",
+}
+# Reliability chart: raw vs calibrated MLP.
+VERSIONS = {"calibrated": ("#2a78d6", "Calibrated"), "raw": ("#1baf7a", "Raw")}
 GROUPS = {
     "train_hospitals_eval_half": "Training hospitals (scored half)",
     "unseen_hospitals": "Unseen hospitals",
@@ -159,48 +168,98 @@ def cost_saving_chart(costs: pd.DataFrame, out_path: Path, period_label: str) ->
 
 
 def reliability_chart(calibration: pd.DataFrame, out_path: Path, period_label: str) -> Path:
-    """Each MLP level vs how often the actual census fell at or below it.
+    """Calibration gap per MLP level, raw vs calibrated: does each level hold as promised?
 
-    The dashed diagonal is perfect calibration. Points above it: the level is too high
-    (over-staffing); below it: too low (running short). One color per hospital group.
+    y = observed share of weeks at or below the plan, minus the level it was meant to be,
+    in percentage points. 0 is perfect; below 0 the plan runs short more often than promised,
+    above 0 it over-staffs. A gap chart, not the usual diagonal: on a 0-100 diagonal a
+    3-point miss is invisible, and 3 points is exactly what calibration fixes here.
+    One panel per hospital group, same y-axis.
     """
     import matplotlib.pyplot as plt
 
-    colors = dict(zip(GROUPS, SERIES.values(), strict=True))
-    fig, ax = plt.subplots(figsize=(5.2, 5.2))
+    groups = [g for g in GROUPS if g in set(calibration["group"])]
+    fig, axes = plt.subplots(1, len(groups), figsize=(11, 4.4), sharey=True, squeeze=False)
     fig.patch.set_facecolor(SURFACE)
-    _style(ax)
-    ax.plot([0, 100], [0, 100], color=MUTED, linewidth=1, linestyle="--")
-    ax.annotate("perfect calibration", (78, 70), fontsize=8, color=MUTED, rotation=45)
-    for group, label in GROUPS.items():
-        part = calibration.loc[calibration["group"].eq(group)].sort_values("level")
-        if part.empty:
-            continue
-        linestyle = "-" if len(part) >= 5 else "none"  # few levels: points, not a curve
-        ax.plot(
-            100 * part["level"],
-            100 * part["observed_share_below"],
-            color=colors[group],
-            linewidth=2,
-            linestyle=linestyle,
-            marker="o",
-            markersize=7,
-            markeredgecolor=SURFACE,
-            markeredgewidth=1.5,
-            label=label,
+    for ax, group in zip(axes[0], groups, strict=True):
+        _style(ax)
+        ax.axhline(0, color=INK_2, linewidth=1)  # perfect calibration
+        # Shade the levels a staffing plan can actually use (cost ratio 1:1 and up).
+        ax.axvspan(50, 100, color=GRID, alpha=0.35, linewidth=0, zorder=0)
+        ax.annotate(
+            "staffing range",
+            (51, 0.97),
+            xycoords=("data", "axes fraction"),
+            fontsize=8,
+            color=MUTED,
+            va="top",
         )
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.set_xlabel("MLP quantile level (%)", fontsize=9, color=INK_2)
-    ax.set_ylabel("Actual census at or below it (%)", fontsize=9, color=INK_2)
-    ax.set_title(
-        f"The MLP's uncertainty is well calibrated\n{period_label}; the two groups overlap",
-        fontsize=11,
+        part = calibration.loc[calibration["group"].eq(group)]
+        for version, (color, label) in VERSIONS.items():
+            series = part.loc[part["version"].eq(version)].sort_values("level")
+            if series.empty:
+                continue
+            linestyle = "-" if len(series) >= 5 else "none"  # few levels: points, not a curve
+            ax.plot(
+                100 * series["level"],
+                series["gap_points"],
+                color=color,
+                linewidth=2,
+                linestyle=linestyle,
+                marker="o",
+                markersize=6,
+                markeredgecolor=SURFACE,
+                markeredgewidth=1.5,
+            )
+            # Direct label at the worst point INSIDE the staffing range (50-95%): levels below
+            # 50% mean idle beds cost more than shortages, which no hospital plans for.
+            staffing = series.loc[series["level"].ge(0.5)]
+            worst = staffing.loc[staffing["gap_points"].abs().idxmax()]
+            ax.annotate(
+                f"{label}: {worst['gap_points']:+.1f} pts",
+                (100 * worst["level"], worst["gap_points"]),
+                xytext=(9, -4),
+                textcoords="offset points",
+                ha="left",
+                va="top",
+                fontsize=9,
+                color=INK,
+            )
+        ax.set_xlim(0, 100)
+        ax.set_title(GROUPS[group], fontsize=10, color=INK_2, loc="left")
+        ax.set_xlabel("MLP quantile level (%)", fontsize=9, color=INK_2)
+    # Headroom below the lowest point so its direct label never sits on the x-axis.
+    lowest = float(calibration["gap_points"].min())
+    axes[0][0].set_ylim(bottom=lowest - 0.5)
+    axes[0][0].set_ylabel("Observed minus intended coverage (points)", fontsize=9, color=INK_2)
+    fig.suptitle(
+        "Calibration removes the MLP's small mid-range shortfall",
+        x=0.01,
+        y=0.98,
+        ha="left",
+        fontsize=12,
         color=INK,
-        loc="left",
     )
-    ax.legend(frameon=False, fontsize=9, labelcolor=INK, loc="upper left")
-    fig.tight_layout()
+    fig.text(
+        0.01,
+        0.885,
+        f"0 = each level holds exactly as often as promised; below 0 = runs short. "
+        f"Labels: worst level in the staffing range. {period_label}.",
+        ha="left",
+        fontsize=9,
+        color=INK_2,
+    )
+    fig.legend(
+        [plt.Line2D([], [], color=c, linewidth=2, marker="o") for c, _ in VERSIONS.values()],
+        [label for _, label in VERSIONS.values()],
+        loc="upper right",
+        bbox_to_anchor=(0.99, 0.93),
+        ncol=2,
+        frameon=False,
+        fontsize=9,
+        labelcolor=INK,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.85))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=200, facecolor=SURFACE)
     plt.close(fig)

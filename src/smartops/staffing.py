@@ -317,6 +317,31 @@ POINT_FORECASTS = {
 BASELINE = "persistence_plus_sqrt_margin"
 
 
+def calibrate_mlp_level(calibration: pd.DataFrame, level: float) -> dict | None:
+    """Learn a small correction that makes the MLP's `level` quantile hold `level` of the time.
+
+    [method: conformalized quantile regression, Romano, Patterson & Candes (2019)] On rows the
+    model never trained on, measure how far the actual census landed above the MLP's quantile,
+    and take the `level` quantile of that miss as the correction. Staffing to quantile +
+    correction then covers demand `level` of the time on similar rows. (Team decision
+    2026-11-15, option b.)
+
+    It is exactly the square-root margin the comparators get (learn_margin, shape "sqrt"),
+    learned on the same calibration hospitals, with the MLP's own quantile as the "point
+    forecast". So every plan is calibrated on the same rows the same way; the MLP's
+    correction is just much smaller, because its quantiles are already nearly calibrated.
+
+    Returns:
+        The margin dict for margin_plan(), or None if the MLP does not predict this level.
+    """
+    column = level_column(level)
+    if column not in calibration:
+        return None
+    return learn_margin(
+        calibration["y"], calibration[column], calibration["beds_lag1"], level, shape="sqrt"
+    )
+
+
 def compare_staffing(
     calibration: pd.DataFrame,
     evaluation: dict[str, pd.DataFrame],
@@ -330,6 +355,7 @@ def compare_staffing(
         persistence_plus_sqrt_margin     (BASELINE)  lightgbm_plus_sqrt_margin
         persistence_plus_size_bands_margin           lightgbm_plus_size_bands_margin
         quantile_mlp  - only at levels the MLP actually predicts (no guessing in between)
+        quantile_mlp_calibrated - the same, plus its calibration correction (conformal)
 
     Args:
         calibration: rows used ONLY to learn the margins. Needs y, beds_lag1, lightgbm.
@@ -365,13 +391,19 @@ def compare_staffing(
             for name, column in POINT_FORECASTS.items()
             for shape in MARGIN_SHAPES
         }
+        # The MLP's calibration correction at this level, from the same calibration rows.
+        mlp_margin = calibrate_mlp_level(calibration, level)
+        if mlp_margin is not None:
+            margins["quantile_mlp_calibrated"] = (level_column(level), mlp_margin)
         for group, frame in evaluation.items():
             # df: one row per (hospital, target week) in this evaluation group.
+            # Every margin plan, including the calibrated MLP: forecast + learned margin.
             plans = {
                 plan_name: margin_plan(frame[column], frame["beds_lag1"], margin)
                 for plan_name, (column, margin) in margins.items()
             }
-            # The MLP needs no margin: its `level` quantile already IS a staffing plan.
+            # The raw MLP needs no margin: its `level` quantile already IS a staffing plan.
+            # Kept next to the calibrated one so the effect of calibration is visible.
             # Team decision "wait": only exact quantiles count, missing levels are skipped.
             if level_column(level) in frame:
                 plans["quantile_mlp"] = np.maximum(0.0, frame[level_column(level)])
@@ -422,7 +454,11 @@ def validation_groups(predictions: pd.DataFrame) -> tuple[pd.DataFrame, dict[str
 # =======================================================================================
 
 
-def calibration_table(evaluation: dict[str, pd.DataFrame], levels=STAFFING_LEVELS) -> pd.DataFrame:
+def calibration_table(
+    evaluation: dict[str, pd.DataFrame],
+    levels=STAFFING_LEVELS,
+    calibration: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     """For every level the MLP predicts: how often did the actual beds fall below it?
 
     [domain: probabilistic calibration] If the MLP is honest, its 70th percentile should sit
@@ -433,29 +469,38 @@ def calibration_table(evaluation: dict[str, pd.DataFrame], levels=STAFFING_LEVEL
     Args:
         evaluation: {group name: rows}, as in compare_staffing (validation or test rows).
         levels: the levels to check; levels the MLP does not predict are skipped.
+        calibration: if given, the calibration rows; the table then also checks the
+            calibrated MLP (calibrate_mlp_level learned on these rows), so raw and calibrated
+            can be compared on the same evaluation rows.
     Returns:
-        One row per (group, level): nominal level, observed share of actuals at or below the
-        MLP's quantile, and the gap in percentage points (observed - nominal).
+        One row per (group, version, level), version "raw" or "calibrated": nominal level,
+        observed share of actuals at or below the plan, and the gap in percentage points
+        (observed - nominal).
     """
     rows = []
-    for group, frame in evaluation.items():
-        actual = frame["y"].to_numpy(dtype=float)
-        for level in levels:
-            column = level_column(level)
+    for level in levels:
+        column = level_column(level)
+        mlp_margin = calibrate_mlp_level(calibration, level) if calibration is not None else None
+        for group, frame in evaluation.items():
             if column not in frame:
-                continue  # 3-output MLP today: only p10/p50/p90 exist
+                continue  # a level the MLP does not predict
+            actual = frame["y"].to_numpy(dtype=float)
             # Same >= 0 floor as the staffing plan, so we check what is actually staffed.
-            quantile = np.maximum(0.0, frame[column].to_numpy(dtype=float))
-            observed = float((actual <= quantile).mean())
-            rows.append(
-                {
-                    "group": group,
-                    "level": level,
-                    "observed_share_below": observed,
-                    "gap_points": 100 * (observed - level),
-                    "rows": int(actual.size),
-                }
-            )
+            versions = {"raw": np.maximum(0.0, frame[column].to_numpy(dtype=float))}
+            if mlp_margin is not None:
+                versions["calibrated"] = margin_plan(frame[column], frame["beds_lag1"], mlp_margin)
+            for version, plan in versions.items():
+                observed = float((actual <= plan).mean())
+                rows.append(
+                    {
+                        "group": group,
+                        "version": version,
+                        "level": level,
+                        "observed_share_below": observed,
+                        "gap_points": 100 * (observed - level),
+                        "rows": int(actual.size),
+                    }
+                )
     return pd.DataFrame(rows)
 
 
@@ -476,7 +521,7 @@ def run_staffing(predictions_path, out_dir, levels=STAFFING_LEVELS) -> dict:
     predictions = pd.read_parquet(predictions_path)
     calibration, evaluation = validation_groups(predictions)
     costs = compare_staffing(calibration, evaluation, levels)  # refuses test rows by default
-    calib = calibration_table(evaluation, levels)
+    calib = calibration_table(evaluation, levels, calibration=calibration)
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

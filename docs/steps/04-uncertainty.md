@@ -91,3 +91,36 @@ disclosure line.
 - [ ] README test table still shows the OLD models' test results (4.414); replace after the single Stage 5 test run.
 - [ ] README: Mac users need `brew install libomp` for LightGBM.
 - [ ] Charts have no automated test; check them by eye after each run.
+
+## Progress, 2026-11-15
+
+- **Part 1 committed** (`0fc1d8a`): staffing cost, square-root baseline, calibration table, charts.
+- **Part 2 committed** (`44cc31b`):
+  - the MLP is extended in place from 3 to 20 levels (`QUANTILES = STAFFING_LEVELS`), with
+    non-crossing by cumulative softplus steps (identical to the original with 3 levels);
+  - macOS deadlock fixed (PyTorch single-threaded on darwin);
+  - the ladder retrains in about 90 s with no workaround.
+- **Validation after the retrain:**
+  - MLP MAE improved from 4.443 to 4.409; 80% interval coverage 80.4%; LightGBM unchanged at 4.381;
+  - no crossing in any row.
+- **Part 3, decision (b), conformal calibration of the MLP:**
+  - `calibrate_mlp_level()` reuses the square-root margin on the MLP's own quantiles, learned
+    on the same calibration hospitals;
+  - the worst miss in the 50-95% staffing range drops from -3.0 to -0.6 points;
+  - the calibrated and raw MLP are both reported.
+
+  Savings vs the square-root persistence baseline (scored training hospitals):
+
+  | Level | Calibrated MLP | LightGBM + margin |
+  | --- | ---: | ---: |
+  | agency, 71.4% | 11.2% | 10.0% |
+  | 9 : 1 | 16.1% | 12.3% |
+
+  The MLP wins from about 2 : 1 upward.
+- **Charts:**
+  - `cost_saving.png` shows the calibrated MLP against LightGBM + margin;
+  - `reliability.png` is now a calibration-gap chart (raw vs calibrated) with the staffing range
+    shaded.
+- **Next: Stage 5.** Write a test mode for `run_staffing` (margins and MLP calibration learned
+  on all validation rows, `allow_test=True`) and a `smartops staffing` CLI. Then run `final-test`
+  once and staffing on test, and update the README tables and the disclosure line.

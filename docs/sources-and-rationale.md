@@ -29,6 +29,7 @@ Anything other than "read in full text" must be checked before it goes on a slid
 | California nurse-ratio law (Title 22) | 1 nurse per 5 patients on medical-surgical units | Backs `PATIENTS_PER_NURSE` | From memory |
 | [Halfin & Whitt (1981), *Operations Research*](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) | Square-root staffing: safety capacity grows with the square root of load | Main comparator margin in `staffing.py` | From memory |
 | Koenker & Bassett (1978), *Econometrica* | Quantile regression and the pinball loss | The MLP's training loss in `ladder_models.py` | From memory |
+| Romano, Patterson & Candès (2019), *NeurIPS*, "Conformalized Quantile Regression" | Shift each predicted quantile by its observed miss on held-out rows | `calibrate_mlp_level()` in `staffing.py` | From memory |
 | [Green, Savin & Savva (2013), *Management Science*](https://pubsonline.informs.org/doi/10.1287/mnsc.2013.1713) | Nurse staffing as a newsvendor ("Nursevendor") | Related work only; no numbers used | Paywalled; not read |
 
 ## Staffing decision: the newsvendor rule and the 2.5 : 1 cost ratio
@@ -145,14 +146,46 @@ shape (validation, held-out half of training hospitals; lower is better):
 | Separate margin per size band (10 bands) | 12.7 | Kept as robustness check |
 | **Square root of beds** | **12.6** | **Main comparator** |
 
-**How it makes the result better.** It makes the claim honest. On validation (preliminary):
+**How it makes the result better.** It makes the claim honest. On validation (preliminary,
+2026-11-15, 20-level calibrated MLP; scored training hospitals):
 
-- The MLP's own 90th percentile is about 15% cheaper than the square-root baseline.
-- LightGBM plus the same margin is about 10% cheaper.
+- At the agency level (2.5 : 1), the calibrated MLP is 11.2% cheaper than the square-root
+  baseline, and LightGBM plus the same margin is 10.0% cheaper.
+- At 9 : 1, the figures are 16.1% and 12.3%. The MLP's edge grows as shortages get costlier;
+  below about 2 : 1, LightGBM plus a margin is as good or slightly better.
 - The size-band check agrees within a point, so the result does not hinge on the
   square-root assumption.
 
+The margin-shape table above was measured on 2026-11-14, before Madhav's final model update.
+The 11-15 rerun re-checked only square root against size bands; square root still wins
+(by 0.1 to 0.7 points). The percentage and fixed-bed shapes were not rerun.
+
 It is implemented as `learn_margin()` and `margin_plan()` in `staffing.py`.
+
+## Calibrating the MLP: conformalized quantile regression
+
+The MLP's 20 levels are each shifted by a small correction learned on the calibration
+hospitals, so every level holds as often as it promises. In the staffing range (50% to 95%),
+the worst miss drops from 3.0 points to 0.6 points (validation, 2026-11-15).
+
+**What it is.** [Romano, Patterson & Candès (2019)](https://arxiv.org/abs/1905.03222)
+(cited from memory; verify) calibrate a quantile model on rows it never trained on. For each
+level, they measure how far actual values landed above the predicted quantile and shift the
+quantile by that amount. We use the square-root-scaled version: the correction is
+k x sqrt(last week's beds). It is learned with the same function and on the same calibration
+hospitals as the comparators' margins.
+
+**Why we needed it.** Before calibration, the levels between 45% and 85% ran 1 to 3 points
+short. For example, the agency level (71.4%) covered only 69.3% of weeks, so a coordinator
+staffing to it would run short slightly more often than promised.
+
+**How it makes the model better.**
+
+- It makes the promise in each staffing plan true: the 71.4% plan now covers 70.9% of weeks.
+- It treats the MLP exactly like the comparators: every plan gets one correction learned on
+  the same rows.
+- The cost effect is small (+0.1 to +0.2 points of saving). The value is honesty, not
+  savings.
 
 ## Methods underneath the models
 
@@ -180,13 +213,15 @@ Athanasopoulos, *Forecasting: Principles and Practice*; from memory).
 
 ## Before the slides: citations to verify
 
-Six citations are not yet checked against the original. Tick each once someone has opened it.
+Seven citations are not yet checked against the original. Tick each once someone has opened it.
 
 - [ ] **BLS wage:** open [the OEWS table for SOC 29-1141](https://www.bls.gov/oes/current/oes291141.htm)
       and confirm the May 2024 mean hourly wage ($47.32). Update `RN_HOURLY_WAGE_USD` if it differs.
 - [ ] **Halfin & Whitt (1981):** confirm title, volume and pages on the
       [INFORMS page](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) before quoting it.
 - [ ] **Koenker & Bassett (1978):** confirm the *Econometrica* reference for the pinball loss.
+- [ ] **Romano, Patterson & Candès (2019):** confirm the NeurIPS reference and the
+      [arXiv link](https://arxiv.org/abs/1905.03222) for conformalized quantile regression.
 - [ ] **California Title 22 nurse ratio:** confirm 1 : 5 for medical-surgical units, or drop
       the mention and keep Ban & Rudin alone.
 - [ ] **DOL overtime:** confirm the 1.5x wording on the
