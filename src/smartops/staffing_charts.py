@@ -126,7 +126,7 @@ def cost_saving_chart(costs: pd.DataFrame, out_path: Path, period_label: str) ->
         ax.set_xlabel("Cost of one short bed : one idle bed", fontsize=9, color=INK_2)
     axes[0][0].set_ylabel("Cost saving vs baseline (%)", fontsize=9, color=INK_2)
     fig.suptitle(
-        "Both forecasts staff more cheaply than the baseline at every cost ratio tested",
+        "The costlier a shortage, the more the MLP's uncertainty saves",
         x=0.01,
         y=0.98,
         ha="left",

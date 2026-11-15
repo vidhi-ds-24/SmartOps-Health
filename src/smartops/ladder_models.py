@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import sys
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -27,9 +28,15 @@ from torch.utils.data import DataLoader, TensorDataset
 from smartops.config import PROJECT_ROOT, RANDOM_SEED
 from smartops.evaluate import evaluate_checks, score_models
 from smartops.features import STAGE_NUMERIC_FEATURES, load_model_rows
+from smartops.staffing import STAFFING_LEVELS, level_column
 from smartops.tracking import experiment_run, file_digest, log_metrics_tree, tracked_experiment
 
-QUANTILES = (0.10, 0.50, 0.90)
+# Stage 3 (2026-11-15): the MLP predicts the full staffing ladder, every 5th percentile from
+# 5% to 95% plus the agency level 2.5/3.5 = 71.43% (20 levels), instead of p10/p50/p90 only.
+# The list lives in staffing.py so the model and the cost analysis can never disagree.
+# p10, p50 and p90 are still among them, so every existing metric is unchanged.
+QUANTILES = STAFFING_LEVELS
+MEDIAN_INDEX = QUANTILES.index(0.5)  # position of the median output (the point forecast)
 _load_rows = load_model_rows
 
 
@@ -43,26 +50,47 @@ def _linear_features(df: pd.DataFrame) -> pd.DataFrame:
 class QuantileMLP(nn.Module):
     """Predict occupancy-change quantiles from numeric inputs and a learned state code."""
 
-    def __init__(self, n_numeric: int, n_states: int, embedding_size: int = 8):
+    def __init__(
+        self,
+        n_numeric: int,
+        n_states: int,
+        embedding_size: int = 8,
+        quantiles: tuple[float, ...] = QUANTILES,
+    ):
         super().__init__()
         self.state_embedding = nn.Embedding(n_states, embedding_size)
+        # Architecture unchanged from the 3-quantile version; only the last layer is wider:
+        # one output per staffing level (20), instead of 3.
         self.network = nn.Sequential(
             nn.Linear(n_numeric + embedding_size, 64),
             nn.ReLU(),
             nn.Dropout(0.1),
             nn.Linear(64, 32),
             nn.ReLU(),
-            nn.Linear(32, 3),
+            nn.Linear(32, len(quantiles)),
         )
+        # The levels must be sorted and include the median, which anchors the ordering below.
+        if list(quantiles) != sorted(quantiles) or 0.5 not in quantiles:
+            raise ValueError("quantiles must be sorted and include 0.5")
+        self.median_index = list(quantiles).index(0.5)
 
     def forward(self, numeric, state):
         raw = self.network(torch.cat((numeric, self.state_embedding(state)), dim=1))
-        # Positive softplus gaps anchor p10/p90 around p50, preventing crossing
-        # without sorting predictions or changing the pinball training objective.
-        median = raw[:, 1]
-        lower = median - torch.nn.functional.softplus(raw[:, 0])
-        upper = median + torch.nn.functional.softplus(raw[:, 2])
-        return torch.stack((lower, median, upper), dim=1)
+        # Quantiles must never cross (p60 below p55 would be nonsense for staffing). Madhav's
+        # trick, generalised: the median output is used as is; every level above it is the
+        # level below plus a positive softplus step, and every level below it is the level
+        # above minus a positive step. Crossing is impossible by construction, with no sorting
+        # and no change to the pinball loss. With 3 outputs this is exactly the original
+        # p10 = p50 - softplus, p90 = p50 + softplus.
+        m = self.median_index
+        softplus = torch.nn.functional.softplus
+        median = raw[:, m : m + 1]  # keep a column dimension so pieces concatenate
+        upper = median + torch.cumsum(softplus(raw[:, m + 1 :]), dim=1)
+        # Below the median, accumulate steps outward from the median (flip), then flip back
+        # so outputs stay ordered from the lowest level to the highest.
+        steps_down = softplus(raw[:, :m]).flip(1)
+        lower = (median - torch.cumsum(steps_down, dim=1)).flip(1)
+        return torch.cat((lower, median, upper), dim=1)
 
 
 def _predict_mlp_quantiles(model, preprocessor, state_map, frame):
@@ -83,6 +111,30 @@ def _predict_mlp_quantiles(model, preprocessor, state_map, frame):
             torch.as_tensor(np.asarray(matrix), dtype=torch.float32),
             torch.as_tensor(states.copy(), dtype=torch.long),
         ).numpy()
+
+
+def _mlp_quantile_columns(base, change_q) -> dict[str, np.ndarray]:
+    """Turn the MLP's predicted changes into one bed-level column per staffing level.
+
+    Args:
+        base: last week's occupied beds (beds_lag1), one value per row.
+        change_q: MLP output, shape (rows, len(QUANTILES)): predicted change at each level.
+    Returns:
+        {"quantile_mlp_p5": ..., ..., "quantile_mlp_p71.4": ..., "quantile_mlp_p95": ...,
+         "quantile_mlp": <the median, the MLP's point forecast>}. Beds = last week + change,
+        floored at 0 (never capped at capacity), exactly as for the other ladder models.
+    """
+    base = np.asarray(base, dtype=float)
+    columns = {
+        level_column(level): np.maximum(0.0, base + change_q[:, i])
+        for i, level in enumerate(QUANTILES)
+    }
+    # The point forecast scored against persistence is the median, as before.
+    columns["quantile_mlp"] = columns[level_column(0.5)]
+    return columns
+
+
+MLP_COLUMNS = (*(level_column(level) for level in QUANTILES), "quantile_mlp")
 
 
 def _pinball_loss(prediction, target):
@@ -194,15 +246,7 @@ class FittedLadderModels:
             if c in frame
         ]
         out = frame[columns].copy()
-        names = (
-            "momentum",
-            "linear",
-            "lightgbm",
-            "quantile_mlp",
-            "quantile_mlp_p10",
-            "quantile_mlp_p50",
-            "quantile_mlp_p90",
-        )
+        names = ("momentum", "linear", "lightgbm", *MLP_COLUMNS)
         if frame.empty:
             return out.assign(**{name: np.empty(0, dtype=float) for name in names})
         # Every estimator predicts a change; restore bed levels with the same
@@ -214,9 +258,8 @@ class FittedLadderModels:
             0, base + self.tree.predict(self.tree_preprocessor.transform(inputs))
         )
         change_q = _predict_mlp_quantiles(self.mlp, self.mlp_preprocessor, self.state_map, frame)
-        for i, quantile in enumerate((10, 50, 90)):
-            out[f"quantile_mlp_p{quantile}"] = np.maximum(0, base + change_q[:, i])
-        out["quantile_mlp"] = out["quantile_mlp_p50"]
+        for column, values in _mlp_quantile_columns(base, change_q).items():
+            out[column] = values
         return out
 
 
@@ -478,7 +521,7 @@ def _run_ladder_models(
         "momentum": np.maximum(0.0, val_base + val_momentum_change),
         "linear": np.maximum(0.0, val_base + val_linear_change),
         "lightgbm": np.maximum(0.0, val_base + val_tree_change),
-        "quantile_mlp": np.maximum(0.0, val_base + mlp_change_q[:, 1]),
+        "quantile_mlp": np.maximum(0.0, val_base + mlp_change_q[:, MEDIAN_INDEX]),
     }
 
     # A single common validation mask makes persistence comparisons fair.
@@ -508,13 +551,10 @@ def _run_ladder_models(
     ].copy()
     for name, values in val_predictions.items():
         predictions[name] = values[common.to_numpy()]
-    predictions["quantile_mlp_p10"] = np.maximum(
-        0.0, val_base[common.to_numpy()] + mlp_change_q[common.to_numpy(), 0]
-    )
-    predictions["quantile_mlp_p50"] = predictions["quantile_mlp"]
-    predictions["quantile_mlp_p90"] = np.maximum(
-        0.0, val_base[common.to_numpy()] + mlp_change_q[common.to_numpy(), 2]
-    )
+    # All 20 MLP levels (p10/p50/p90 among them) for the scored validation rows.
+    mask = common.to_numpy()
+    for column, values in _mlp_quantile_columns(val_base[mask], mlp_change_q[mask]).items():
+        predictions[column] = values
 
     if not val_holdout.empty:
         holdout_predictions = val_holdout[
@@ -523,14 +563,8 @@ def _run_ladder_models(
         holdout_predictions["momentum"] = holdout_momentum
         holdout_predictions["linear"] = holdout_linear
         holdout_predictions["lightgbm"] = holdout_tree
-        holdout_predictions["quantile_mlp"] = np.maximum(0.0, holdout_base + holdout_mlp_q[:, 1])
-        holdout_predictions["quantile_mlp_p10"] = np.maximum(
-            0.0, holdout_base + holdout_mlp_q[:, 0]
-        )
-        holdout_predictions["quantile_mlp_p50"] = holdout_predictions["quantile_mlp"]
-        holdout_predictions["quantile_mlp_p90"] = np.maximum(
-            0.0, holdout_base + holdout_mlp_q[:, 2]
-        )
+        for column, values in _mlp_quantile_columns(holdout_base, holdout_mlp_q).items():
+            holdout_predictions[column] = values
         predictions = pd.concat([predictions, holdout_predictions], ignore_index=True)
     predictions_path = Path(predictions_path)
     metrics_path = Path(metrics_path)
@@ -589,7 +623,12 @@ def _run_ladder_models(
 def _seed_everything() -> None:
     np.random.seed(RANDOM_SEED)  # noqa: NPY002 -- seed libraries using NumPy's legacy global RNG
     torch.manual_seed(RANDOM_SEED)
-    torch.set_num_threads(4)
+    # macOS deadlock fix (diagnosed 2026-11-14): on a Mac, LightGBM, scikit-learn and PyTorch
+    # each load their own copy of the OpenMP threading library, and PyTorch's multi-threaded
+    # tensor copies then wait forever on a thread barrier. Single-threaded PyTorch never
+    # enters that barrier. Windows and Linux keep 4 threads. The MLP is small, so the cost
+    # is seconds.
+    torch.set_num_threads(1 if sys.platform == "darwin" else 4)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(RANDOM_SEED)
 
@@ -695,9 +734,8 @@ def _score_final_models(
                 num_iteration=tree.best_iteration_,
             ),
         )
-        for i, column in enumerate(quantiles):
-            out[column] = np.maximum(0, base + change_q[:, i])
-        out["quantile_mlp"] = out["quantile_mlp_p50"]
+        for column, values in _mlp_quantile_columns(base, change_q).items():
+            out[column] = values
         report, _ = score_models(
             out,
             {name: name for name in names},

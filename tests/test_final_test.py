@@ -56,7 +56,10 @@ def test_final_scoring_does_not_fit_or_use_test_targets_for_predictions(tmp_path
     monkeypatch.setattr(
         ladder_models,
         "_predict_mlp_quantiles",
-        lambda model, prep, states, part: np.tile([-1.0, 0.0, 1.0], (len(part), 1)),
+        # One fake predicted change per MLP level (20 since Stage 3), ordered low to high.
+        lambda model, prep, states, part: np.tile(
+            np.linspace(-1.0, 1.0, len(ladder_models.QUANTILES)), (len(part), 1)
+        ),
     )
     model = Frozen()
     selection = {"model_run_ids": {}, "groups": {}, "persistence_p90_change_error": 1.0}
@@ -82,13 +85,6 @@ def test_final_scoring_does_not_fit_or_use_test_targets_for_predictions(tmp_path
         )
         outputs.append(pd.read_parquet(tmp_path / f"p{index}.parquet"))
         frame["y"] += 1000  # Labels change scores, never forecasts.
-    prediction_columns = [
-        "momentum",
-        "linear",
-        "lightgbm",
-        "quantile_mlp",
-        "quantile_mlp_p10",
-        "quantile_mlp_p50",
-        "quantile_mlp_p90",
-    ]
+    # Every MLP level column (20) plus the point forecasts must be unaffected by labels.
+    prediction_columns = ["momentum", "linear", "lightgbm", *ladder_models.MLP_COLUMNS]
     pd.testing.assert_frame_equal(outputs[0][prediction_columns], outputs[1][prediction_columns])
