@@ -633,6 +633,7 @@ This is local tracking; an online tracking service has not been configured.
 | [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md) | Pre-test quality check, the reverted experiment, and what the results mean for hospitals |
 | [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
 | [docs/plan-to-submission.md](docs/plan-to-submission.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
+| [docs/llm-interface-spec.md](docs/llm-interface-spec.md) | Build spec for the LLM explanation interface (facts, number check, replay log, 30-case evaluation) |
 
 ## Credits and AI assistance
 

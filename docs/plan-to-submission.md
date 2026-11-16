@@ -83,6 +83,9 @@ Read first (20 min): the [README](../README.md) top section,
 
 ### 2. LLM explanation interface: minimum version for 11/17 (Suhani)
 
+**Full build spec, written to hand to Claude Code: [llm-interface-spec.md](llm-interface-spec.md).**
+The summary below is the short version.
+
 - **The job:** explain one staffing recommendation to a non-technical coordinator. Example:
   "Why staff for 212 beds next week rather than 198?"
 - **Code computes, the LLM explains.**
