@@ -15,3 +15,7 @@ data/**
 !data/**/.gitkeep
 # The checksum of the raw download is committed so everyone can verify the same file.
 !data/raw/SHA256SUMS
+
+# Run bundles: only the evaluated bundle (final test, 2026-11-15) is versioned.
+models/*
+!models/658490bf033d4f8ba606a115240e5231/

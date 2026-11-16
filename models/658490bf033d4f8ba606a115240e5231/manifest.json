@@ -1,13 +1,13 @@
 {
-  "parent_run_id": "1ba4b8f0b32c4c0389375a41859d4b2b",
+  "parent_run_id": "658490bf033d4f8ba606a115240e5231",
   "model_run_ids": {
-    "momentum": "4e87755b5a4640acb1e9cb92b926ed2b",
-    "linear": "30b5f0ed02c84145a2b81baaa9aa4fe7",
-    "lightgbm": "bc081eebb7f7484b9134f676336ffb7b",
-    "quantile_mlp": "0204acee91924d7a86f44ff9aa6e88a7"
+    "momentum": "d1b9a45d2dd64f0a86325b5ea44c397b",
+    "linear": "494a13d82ec7421095b844f65af6e43a",
+    "lightgbm": "044044ace2c04fe6bcdecec943c76788",
+    "quantile_mlp": "e1a18c67ac0c47d0a4de1cf7dfc893fb"
   },
   "features_sha256": "e257c92fcb0901d9ec5c857af317288536b1f5365e62fcd5f103604655396d5c",
-  "source_sha256": "1fdedf6610ce7dfe44f3cf6a03bfeccf642bfec32114cc3bc320140fc7a04316",
+  "source_sha256": "316cb2b98d8105a57c31134123b5ba970d46ef757b9484fa1923555f614d3e75",
   "seed": 42,
   "persistence_p90_change_error": 7.300000000000004,
   "protocol": "train-only fit; validation-only selection; no train-plus-val refit",
@@ -22,11 +22,28 @@
     "week_cos"
   ],
   "quantiles": [
+    0.05,
     0.1,
+    0.15,
+    0.2,
+    0.25,
+    0.3,
+    0.35,
+    0.4,
+    0.45,
     0.5,
-    0.9
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.7142857142857143,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.95
   ],
-  "momentum_phi": -0.1518649155820999,
+  "momentum_phi": -0.15186491558210113,
   "state_map": {
     "AK": 1,
     "AL": 2,
@@ -95,8 +112,8 @@
     "lightgbm": "4.7.0"
   },
   "sha256": {
-    "preprocessors.pkl": "1fb07a96995113b388ec958defc670f2fbf046137cdddf8fb1ce9a4a93505281",
-    "lightgbm.txt": "4b4dc17ffe4479d231b0dbdf25323deea4f7d2b735e3f728f43856d105de247d",
-    "mlp_weights.pt": "56f7c9effc547b13e4c42c68ad4c8c67030e3cc16ad04dccd57a22b0b9e60b02"
+    "preprocessors.pkl": "1cb6a4e76d5f5e5bb651b98078eed568f12fc3654139da0270e225d84daaa5f4",
+    "lightgbm.txt": "81bb9827f6f4ce98ace375dea316b585d605f3541c77eb0937a87d5031cca367",
+    "mlp_weights.pt": "020a884d219834cbd705e587fb8360e1a35ce0545ca978ae1bc1aa0c0619fc8f"
   }
 }

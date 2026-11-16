@@ -174,3 +174,7 @@ brackets):
   - `data/processed/staffing/test/{staffing_costs,calibration}.csv` and its `.png` charts.
 - **After the test run, only presentation changed:** the calibration chart's title is now
   neutral, and its subtitle and legend layout were fixed.
+- **Post-test engineering fix (no numbers changed):** the macOS OpenMP guard now runs when
+  `ladder_models` is imported, not only during training. Reloading a saved bundle
+  (`load_ladder_models` + `predict`) had deadlocked on a Mac. Verified: the evaluated bundle
+  `models/658490bf…` reproduces all 125,429 evaluated validation predictions exactly.

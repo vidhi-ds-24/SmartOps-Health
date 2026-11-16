@@ -39,6 +39,16 @@ QUANTILES = STAFFING_LEVELS
 MEDIAN_INDEX = QUANTILES.index(0.5)  # position of the median output (the point forecast)
 _load_rows = load_model_rows
 
+# macOS OpenMP deadlock guard, applied on import so EVERY path is covered: training,
+# final-test, and also load_ladder_models() + predict(), which never call _seed_everything().
+# On a Mac, LightGBM, scikit-learn and PyTorch each load their own OpenMP library, and
+# PyTorch's multi-threaded tensor copies then wait forever on a thread barrier (found
+# 2026-11-14 in training, and 2026-11-15 when reloading a saved bundle). Single-threaded
+# PyTorch never enters that barrier. No result changes: the evaluated run already used one
+# PyTorch thread on macOS.
+if sys.platform == "darwin":
+    torch.set_num_threads(1)
+
 
 def _linear_features(df: pd.DataFrame) -> pd.DataFrame:
     # Stage 1 adds momentum to the shared lagged inputs. Missing values are

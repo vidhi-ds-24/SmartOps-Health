@@ -61,3 +61,14 @@ def test_unsorted_or_median_free_levels_are_rejected():
         QuantileMLP(n_numeric=7, n_states=5, quantiles=(0.9, 0.5, 0.1))
     with pytest.raises(ValueError):
         QuantileMLP(n_numeric=7, n_states=5, quantiles=(0.1, 0.9))
+
+
+def test_macos_deadlock_guard_applies_on_import():
+    # Loading a saved bundle never calls _seed_everything(), so the macOS single-thread guard
+    # must already be active once ladder_models is imported (it deadlocked without it).
+    import sys
+
+    import smartops.ladder_models  # noqa: F401  (import is the point of the test)
+
+    if sys.platform == "darwin":
+        assert torch.get_num_threads() == 1
