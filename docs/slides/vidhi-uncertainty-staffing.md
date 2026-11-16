@@ -109,7 +109,7 @@ and that surges still need a human backstop."
 | Likely question | Answer |
 | --- | --- |
 | Why 2.5 : 1? | The published ER nurse-staffing newsvendor (Ban & Rudin, *Operations Research*, 2019) assumes agency = 2.5x regular. We also show 1:1 to 19:1, so the conclusion doesn't hinge on it. |
-| Is $79k real money? | A proxy: mismatch cost at 1 nurse : 5 patients and the BLS mean RN wage. The dollar conversion scales both mistakes equally, so it never changes which model wins. |
+| Is $79k real money? | A proxy: mismatch cost at 1 nurse : 5 patients and the BLS May 2024 mean RN wage ($47.32/hour). The dollar conversion scales both mistakes equally, so it never changes which model wins. |
 | Why a square-root margin? | Census swings grow with the square root of size (count-like data; the square-root staffing rule, Halfin & Whitt 1981). It beat percentage, fixed-bed and size-band margins on validation. |
 | Did you tune on test? | No. Margins and calibration were learned on validation; test was scored once, from commit `fbb4a5f`. An earlier test check by a previous model version is disclosed in the README. |
 | Isn't the calibration just fitting to the data? | It's learned on validation hospitals and weeks, then held on test weeks it never saw (+1.3 points worst case). |

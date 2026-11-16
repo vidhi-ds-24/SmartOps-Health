@@ -24,8 +24,8 @@ Full list, with what each source was used for and how it was checked:
 - Needleman, J., et al. (2011). Nurse Staffing and Inpatient Hospital Mortality. *New England
   Journal of Medicine*. Context for the patient-safety cost scenario.
 - U.S. Fair Labor Standards Act, 29 U.S.C. § 207. The 1.5x overtime rate.
-- U.S. Bureau of Labor Statistics, Occupational Employment and Wage Statistics, SOC 29-1141.
-  The registered-nurse wage.
+- U.S. Bureau of Labor Statistics (2025). *Occupational Employment and Wages – May 2024*
+  (news release). Registered-nurse mean wage, $47.32/hour.
 - Travel-nurse pay figures: CEPR and Advisory Board (industry reports, not peer reviewed).
 
 ## Software

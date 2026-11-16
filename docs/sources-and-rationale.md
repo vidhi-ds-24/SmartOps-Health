@@ -25,7 +25,7 @@ Anything other than "read in full text" must be checked before it goes on a slid
 | [29 U.S.C. § 207](https://www.law.cornell.edu/uscode/text/29/207) (Fair Labor Standards Act); [DOL Fact Sheet 17N](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses) | Overtime at "not less than one and one-half times the regular rate"; §207(j) lets hospitals use 8 hours a day / 80 hours in 14 days | Cost-ratio scenario 1.5 : 1 | **Verified** (statute text, 2026-11-15) |
 | [CEPR travel-nurse pay analysis](https://cepr.net/?p=13101); [Advisory Board, Dec 2022](https://www.advisory.com/daily-briefing/2022/12/20/travel-nurse-pay) | Pandemic travel-nurse pay about 3x staff pay | Cost-ratio scenario 3 : 1 | Secondary; not peer reviewed |
 | [Needleman et al. (2011), *NEJM*](https://www.nmlegis.gov/handouts/LHHS%20081312%20Item%200%20NEJM%20Nurse%20Staffing.pdf) | Under-target RN staffing linked to higher mortality | Patient-safety scenario 9 : 1 (judgement, no dollar figure) | Secondary |
-| [BLS OEWS, RN wages (SOC 29-1141)](https://www.bls.gov/oes/current/oes291141.htm) | Mean RN wage $47.32/hour (May 2024) | `RN_HOURLY_WAGE_USD` | **Partly verified:** the BLS API's current release (May 2025) gives $48.76/hour; the May 2024 value is from secondary sites (BLS blocks automated access) |
+| [BLS, *Occupational Employment and Wages – May 2024* (news release, 2025-04-02)](https://www.bls.gov/news.release/archives/ocwage_04022025.htm) | Registered nurses: mean wage $47.32/hour, $98,430/year | `RN_HOURLY_WAGE_USD` | **Verified** on bls.gov (2026-11-15). A newer May 2025 release gives $48.76/hour; we use May 2024, dated as such |
 | [Halfin & Whitt (1981), "Heavy-Traffic Limits for Queues with Many Exponential Servers", *Operations Research* 29(3), 567–588](https://doi.org/10.1287/opre.29.3.567) | Square-root staffing: safety capacity grows with the square root of load | Main comparator margin in `staffing.py` | **Verified** (Crossref, 2026-11-15) |
 | [Koenker & Bassett (1978), "Regression Quantiles", *Econometrica* 46(1), 33–50](https://doi.org/10.2307/1913643) | Quantile regression and the pinball loss | The MLP's training loss in `ladder_models.py` | **Verified** (Crossref, 2026-11-15) |
 | [Romano, Patterson & Candès (2019), "Conformalized Quantile Regression", arXiv:1905.03222](https://arxiv.org/abs/1905.03222) | Shift each predicted quantile by its observed miss on held-out rows | `calibrate_mlp_level()` in `staffing.py` | **Verified** (arXiv page: title, authors, 2019; venue not checked, so cite as arXiv) |
@@ -103,11 +103,11 @@ express results in dollars; it can never change which model wins.
 - **5 patients per nurse:** the ratio [Ban & Rudin (2019)](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf)
   assume.
 - **$47.32 per hour:** US registered nurse mean wage, BLS Occupational Employment and Wage
-  Statistics, May 2024 ($98,430 a year / 2,080 hours), from
-  [secondary sites](https://bls-wages.pages.dev/occupation/registered-nurses/). The BLS public
-  API's current release (May 2025) gives **$48.76/hour ($101,420/year)**. Using it would raise
-  every dollar figure by about 3% (e.g. $79k → $82k a year); percentages and model rankings are
-  unaffected. We keep $47.32 because results were frozen before the check.
+  Statistics, May 2024: $47.32/hour mean, $98,430/year mean
+  ([BLS news release](https://www.bls.gov/news.release/archives/ocwage_04022025.htm), verified).
+  BLS has since published May 2025 figures ($48.76/hour). Using them would raise every dollar
+  figure by about 3% ($79k → $82k a year); percentages and model rankings would not change.
+  We report the May 2024 figure, dated as such.
 
 **Why it cannot change the winner.** The conversion multiplies short and idle costs by the
 same factor, so every model's cost is scaled equally. Bed-weeks answer "which model is
@@ -230,9 +230,9 @@ automated access:
 - [x] **Overtime 1.5x:** confirmed in the statute text, 29 U.S.C. § 207(a)(1) and (j).
 - [x] **California Title 22:** dropped. It was never verified, and Ban & Rudin already
       justifies the 1 : 5 ratio.
-- [~] **BLS wage:** the current official figure is $48.76/hour (May 2025, BLS API). The $47.32
-      (May 2024) used in the frozen results could only be confirmed via secondary sites.
-      Dollar figures may be about 3% low; say so if asked.
+- [x] **BLS wage:** $47.32/hour and $98,430/year (May 2024) confirmed in the BLS May 2024
+      news release on bls.gov. A newer May 2025 release ($48.76/hour) exists; we cite May 2024
+      by date.
 - [x] **Travel-nurse figures:** label them "industry reports" on any slide; they are not peer
       reviewed.
 - [x] **Ban & Rudin (2019):** read in full earlier (Section 5).
