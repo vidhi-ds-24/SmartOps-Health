@@ -317,10 +317,10 @@ do not replace the shared feature-generation code.
 run `658490bf033d4f8ba606a115240e5231` (the single `final-test` run of 2026-11-15). It holds
 the 20-level MLP.
 
-The bundle previously committed, `models/1ba4b8f0b32c4c0389375a41859d4b2b/` (2026-11-14),
-holds the earlier 3-level MLP. The current code refuses to load it, on purpose: a quantile
-mismatch raises an error. *Open team decision:* replace it with the evaluated bundle, or
-keep model bundles out of Git and rebuild them with `final-test`.
+It is the only bundle kept in Git; `.gitignore` excludes every other run folder. An earlier
+3-level bundle (`1ba4b8f0…`, 2026-11-14) was removed, because the current code refuses to load
+a bundle whose quantile levels differ. Reloading the evaluated bundle reproduces all 125,429
+evaluated validation predictions exactly.
 
 We can use a saved bundle directly, without another fit:
 
@@ -626,13 +626,13 @@ This is local tracking; an online tracking service has not been configured.
 | [cli.py](src/smartops/cli.py) | Commands for reproducing the pipeline |
 | [tests](tests/) | Automated tests, including leakage, scoring and frozen test evaluation |
 | `data/processed/` | Generated features, predictions, metrics and tracking database |
-| [models/](models/) | Saved model bundles (fitted preprocessors, state maps, weights); which bundles to keep in Git is an open team decision |
+| [models/](models/) | The evaluated model bundle (fitted preprocessors, state maps, weights); other run folders are git-ignored |
 | [docs/steps/02-data.md](docs/steps/02-data.md) | Earlier data-stage decisions and handoff; this README describes the final modeling protocol |
 | [docs/steps/04-uncertainty.md](docs/steps/04-uncertainty.md) | Staffing and uncertainty work: decisions, progress and final test results |
 | [docs/sources-and-rationale.md](docs/sources-and-rationale.md) | Every outside number and method: source, why we used it, how it helps; citations to verify |
 | [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md) | Pre-test quality check, the reverted experiment, and what the results mean for hospitals |
 | [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
-| [docs/handoff-suhani.md](docs/handoff-suhani.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
+| [docs/plan-to-submission.md](docs/plan-to-submission.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
 
 ## Credits and AI assistance
 

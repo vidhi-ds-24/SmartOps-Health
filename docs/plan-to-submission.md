@@ -1,8 +1,16 @@
 # Plan to final submission (Tue 2026-11-17, night)
 
 *Written 2026-11-15 (Sun night) by Vidhi. **Everything is due Tue 11/17 night**: slides, final
-doc and zip. Suhani leads integration and the LLM, but two days is too little for one person,
-so this splits the work. **The split is a proposal; confirm it at the next check-in.***
+doc and zip. **Every team member has a technical contribution.** Suhani's is the LLM
+explanation interface, end to end. The integration chores are spread out so she has time to
+build it. **The split is a proposal; confirm it at the next check-in.***
+
+| Person | Technical contribution |
+| --- | --- |
+| Jiyao | Data pipeline: download, cleaning, gap-free weekly grid, shared feature table (done) |
+| Madhav | Model ladder, evaluation harness, leakage and MLflow audits (done); monthly baseline (to do) |
+| Vidhi | Uncertainty and decision: 20-level quantiles, conformal calibration, newsvendor staffing cost (done) |
+| Suhani | **LLM explanation interface**: facts function, LLM call, number checker, 30-case evaluation, replay log (to do) |
 
 Leads: Data, Jiyao · Model, Madhav · Uncertainty and decision, Vidhi · Integration and LLM,
 Suhani.
@@ -40,15 +48,25 @@ Read first (20 min): the [README](../README.md) top section,
 
 | Who | Mon 11/16 | Tue 11/17 (by evening) |
 | --- | --- | --- |
-| **Suhani** (integration and LLM lead) | Review and merge the PR into `main`. Slides v1 (outline below). Start the LLM interface: prompt, number check, 30 labelled cases | Finish the LLM evaluation and the replay log. Final slides. Final doc, AI disclosure, CREDITS.md. **Assemble and submit the zip** |
-| **Vidhi** | Push and open the PR. Email the professors. Build the LLM's **"facts" function** (staffing numbers for one hospital-week; it reads `staffing.py` outputs) so Suhani can plug it in | Write the slide text for uncertainty, staffing and business. Rehearse. Review the zip |
-| **Madhav** | **Monthly baseline** (4-week average, about 10 lines in `baselines.py` plus a test). Comments in `ladder_models.py` so the team can explain it in Q&A. Ablation numbers table (list below) | Slide text for the model ladder and "what went wrong". Rehearse |
-| **Jiyao** | **Clean-machine test:** fresh clone on your laptop, follow the README exactly, note every snag. Write the **"For graders: run it locally"** README section | Check the zip contains `data/raw` and `data/clean` and that dropped-record counts reproduce. Slide text for data |
-| **Everyone** | — | **Tue afternoon: full run-through, 7 minutes, timed** |
+| **Suhani** (integration and LLM lead) | Review and merge the PR into `main`. **Build the LLM interface** (task 2 below): facts function, prompt, number check | 30 labelled cases, deletion test, `llm/calls.jsonl` replay. Assemble the slide deck from everyone's sections. Add the LLM section to the README and doc. **Submit** |
+| **Vidhi** | Open the PR. Email the professors. **Advise and review Suhani's facts function** (it reads `staffing.py` outputs, Vidhi's code). Slides for uncertainty, staffing and business | **Assemble the final doc** (website structure), the AI disclosure and CREDITS.md. Rehearse |
+| **Madhav** | **Monthly baseline** (4-week average, about 10 lines in `baselines.py` plus a test). Comments in `ladder_models.py` so the team can explain it in Q&A. Ablation table (list below) | Slides for the model ladder and "what went wrong". Rehearse |
+| **Jiyao** | **Clean-machine test:** fresh clone on your laptop, follow the README exactly, note every snag. Write the **"For graders: run it locally"** README section | **Build the zip** (rules in task 4) and run it once from a clean folder. Slides for data. Rehearse |
+| **Everyone** | Write your own slides (1–2 each) in the shared deck | **Tue afternoon: full run-through, 7 minutes, timed** |
 
-## Suhani's tasks in detail
+**Working with Git from now on.** Once the PR is merged:
 
-### 1. Slides: 7 minutes, three parts
+1. Everyone runs `git checkout main && git pull`.
+2. Each piece of new work goes on its own branch from `main` (for example `monthly-baseline`,
+   `llm-interface`, `grader-readme`), with one PR each and a teammate as reviewer.
+3. Old branches (`step-01-foundation`, `step-02-data`, `models_backup`) are finished. Do not add
+   to them.
+4. Never commit `data/`, `.venv/`, `mlruns/` or new `models/<id>/` folders (`.gitignore`
+   handles these).
+
+## Task details
+
+### 1. Slides: 7 minutes, three parts (everyone writes their own; Suhani assembles)
 
 | Part (time) | Slide | Content and source |
 | --- | --- | --- |
@@ -63,14 +81,19 @@ Read first (20 min): the [README](../README.md) top section,
 | | LLM demo | One explained recommendation, plus the number-check result on 30 cases |
 | | Implications, limits, future work | Deploy where census is volatile and at mid-size and large hospitals; one week ahead fits the flexible staffing layer; weekly averages hide daily peaks. Future: agentic judge, monthly horizon, unit-level and daily data |
 
-### 2. LLM explanation interface: minimum version for 11/17
+### 2. LLM explanation interface: minimum version for 11/17 (Suhani)
 
 - **The job:** explain one staffing recommendation to a non-technical coordinator. Example:
   "Why staff for 212 beds next week rather than 198?"
 - **Code computes, the LLM explains.**
-    - Vidhi's facts function returns, for one hospital-week: last week's census, the forecast
-      quantiles, the plan at the chosen cost ratio, the persistence plan, and the inputs that
-      moved it (momentum, trend).
+    - **The facts function (Suhani builds it; Vidhi advises)** returns, for one hospital-week:
+      last week's census, the forecast quantiles, the plan at the chosen cost ratio, the
+      persistence plan, and the inputs that moved it (momentum, trend).
+    - **Where the numbers come from:**
+        - quantiles: the `quantile_mlp_p*` columns in the saved predictions;
+        - the calibrated plan: `calibrate_mlp_level()` and `margin_plan()` in `staffing.py`;
+        - persistence plan: `learn_margin(..., shape="sqrt")` on `beds_lag1`;
+        - cost of each plan: `staffing_cost()`.
     - The LLM (Claude API, as in the proposal) writes 3–5 sentences from those facts only.
 - **Number check:** every number in the LLM's text must appear in the facts, or the answer is
   rejected. This was in the proposal and is cheap to build.
@@ -82,7 +105,7 @@ Read first (20 min): the [README](../README.md) top section,
 - **Out of scope:** the what-if simulator and the agentic judge, both Future work.
 - **It only reads saved outputs. It never changes a model.**
 
-### 3. Final doc, AI disclosure and CREDITS.md
+### 3. Final doc, AI disclosure and CREDITS.md (Vidhi assembles; each lead writes their section; Suhani adds the LLM part)
 
 - **Structure:** follow the course's final-project website structure. Most content exists
   already:
@@ -98,7 +121,7 @@ Read first (20 min): the [README](../README.md) top section,
 - **Citations:** check the **seven** on the checklist in `sources-and-rationale.md` before they
   go on a slide. If there isn't time, label unverified ones "cited from memory".
 
-### 4. Zip (course rules)
+### 4. Zip (Jiyao builds; Suhani submits)
 
 - **Must include:** `data/raw/` and `data/clean/` (course rule), code, tests, docs (with
   `docs/figures/`), `uv.lock`, `data/raw/SHA256SUMS`, `llm/calls.jsonl`, and the README
@@ -123,9 +146,11 @@ Read first (20 min): the [README](../README.md) top section,
 ## Decisions needed at the next check-in
 
 1. **Confirm the split above.**
-2. **Models in Git:** ship the evaluated bundle `models/658490bf…` and remove the old 3-level
-   `models/1ba4b8f0…` (it no longer loads), or keep bundles out of Git?
-3. **LLM model and API key:** whose key is used to generate `llm/calls.jsonl` once?
+2. **LLM model and API key:** whose key is used to generate `llm/calls.jsonl` once?
+
+Settled 2026-11-15: **models in Git.** Only the evaluated bundle `models/658490bf…` is
+versioned. The old 3-level bundle and the Windows-only "final test" VS Code task were
+removed, and `.gitignore` ignores every other run folder.
 
 ## Rules that still apply
 
