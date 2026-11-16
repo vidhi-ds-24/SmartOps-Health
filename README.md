@@ -632,7 +632,7 @@ This is local tracking; an online tracking service has not been configured.
 | [docs/sources-and-rationale.md](docs/sources-and-rationale.md) | Every outside number and method: source, why we used it, how it helps; citations to verify |
 | [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md) | Pre-test quality check, the reverted experiment, and what the results mean for hospitals |
 | [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
-| [docs/handoff-suhani.md](docs/handoff-suhani.md) | Integration, slides, LLM interface and submission tasks after the TA check-in |
+| [docs/handoff-suhani.md](docs/handoff-suhani.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
 
 ## Credits and AI assistance
 
