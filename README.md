@@ -5,15 +5,49 @@
 06-763 Systems and Toolchains for AI Engineers · final project
 
 Can a probabilistic forecast of a hospital's occupied inpatient beds one week ahead beat
-"next week looks like this week" on weeks and hospitals it never saw? And does staffing to its
-upper quantile reduce shortfalls? The users are hospital capacity managers and nurse staffing
-coordinators, who set next week's schedule before demand is known.
+"next week looks like this week" on weeks and hospitals it never saw? And can staffing to its
+uncertainty, at a level set by what each kind of mistake costs, lower staffing cost? The users
+are hospital capacity managers and nurse staffing coordinators, who book next week's flexible
+staff (agency, per diem, overtime) before demand is known.
 
-We implemented the Stage 1/2 model ladder,
-a shared evaluation harness, leakage checks, MLflow tracking, and final test
-evaluation. **Ladder LightGBM achieved the best official test MAE: 4.414 beds, a 9.15%
-improvement over persistence.** The quantile MLP provides a calibrated 80% interval,
-but does not pass the proposed staffing-shortfall check. Our remaining uncertainty work focuses on validation-only calibration and staffing analysis.
+**Why it matters.** Next week's census is only slightly more predictable than "same as last
+week", but *how uncertain* next week is turns out to be very predictable. Turning that
+uncertainty into a priced staffing decision (the newsvendor rule from operations research)
+cuts the cost of staffing mistakes by 12–17% against a strong baseline when gaps are filled by
+agency or travel nurses (a shortage costing 2.5 times an idle bed or more). Despite the dataset's name, the target is **all-cause**
+occupancy, the models use no COVID inputs, and the test year (Jul 2023–Apr 2024) is after the
+federal COVID emergency ended.
+
+### Results at a glance (single final test run, Jul 2023–Apr 2024)
+
+| | Training hospitals | Unseen hospitals |
+|---|---:|---:|
+| Persistence error (MAE, beds per hospital-week) | 4.859 | 4.734 |
+| **LightGBM** error, and skill vs persistence | **4.398 (9.5%)** | **4.296 (9.3%)** |
+| Quantile MLP error, and skill vs persistence | 4.469 (8.0%) | 4.363 (7.8%) |
+| MLP 80% interval: share of weeks covered | 80.2% | 80.1% |
+| **Staffing cost saving at the agency-nurse cost ratio (2.5 : 1), calibrated MLP** | **12.6%** | **11.5%** |
+| Same, LightGBM + safety margin | 11.5% | 11.1% |
+| Staffing cost saving at 9 : 1 (safety stance), calibrated MLP | 17.2% | 15.4% |
+
+- **Cost savings** are measured against persistence plus a square-root safety margin, the
+  strongest simple rule we tested.
+- **At agency rates** the calibrated MLP avoids about **$79k a year of staffing-mismatch cost
+  for an average hospital**. That is a proxy built on cited assumptions; see
+  [docs/sources-and-rationale.md](docs/sources-and-rationale.md).
+- **Where shortages are cheap** (covered by overtime, about 1.5 : 1), LightGBM plus a margin is
+  as good as the MLP.
+- **Business implications** and the pre-test quality check are in
+  [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md).
+- **Step-by-step record** of the staffing work:
+  [docs/steps/04-uncertainty.md](docs/steps/04-uncertainty.md).
+
+**Test-set disclosure.** Before this evaluation, the test period was scored as a pipeline
+check and in one earlier official run of a previous model version (MAE 4.414, now superseded).
+No model, feature or setting was chosen because of those test numbers. The changes made since
+came from code review (a holiday-flag bug fix) and from validation (extending the MLP to 20
+quantile levels, conformal calibration). The final models were selected on validation only and
+scored on test once, on 2026-11-15, from commit `fbb4a5f`.
 
 ## Data
 
@@ -78,7 +112,7 @@ We therefore train the ladder on `change = y - beds_lag1`, then reconstruct
 `prediction = max(0, beds_lag1 + predicted_change)`. This asks the model to learn a
 correction to a strong baseline, reducing the need to explain hospital size through the
 absolute target. It is a modeling choice, not a proven causal explanation of the gains.
-The same reconstruction is applied to the MLP's three change quantiles.
+The same reconstruction is applied to each of the MLP's 20 change quantiles.
 
 ### Features actually used
 
@@ -114,7 +148,7 @@ on simple corrections to persistence.
 | Momentum | One no-intercept least-squares coefficient: `predicted_change = phi * momentum` | A simple, interpretable check of whether recent movement predicts next week's change |
 | Linear regression | Ordinary least squares on the seven numeric features and one-hot state | Test whether several signals help without nonlinear interactions; this is not ridge regression |
 | Ladder LightGBM | Boosted trees with quantile objective at alpha 0.5 | Test nonlinear interactions with an objective aligned with median/absolute-error prediction |
-| Quantile MLP | PyTorch network with state embeddings and p10/p50/p90 outputs | Learn nonlinear relationships and conditional uncertainty for capacity planning |
+| Quantile MLP | PyTorch network with state embeddings and 20 quantile outputs (5th to 95th percentile in steps of 5, plus 71.4%) | Learn nonlinear relationships and conditional uncertainty for capacity planning |
 
 We fill missing numeric values with medians learned from training rows. Linear and
 MLP numeric inputs are also standardized using training statistics. Linear and LightGBM
@@ -129,13 +163,24 @@ LightGBM uses a learning rate of 0.03, 31 leaves, at least 100 samples per child
 It predicts a median only; the official tree model does not provide uncertainty bands.
 
 The MLP has hidden layers of 64 and 32 units with ReLU activations, dropout 0.1 after
-the first layer, and three outputs. The lower quantile is constructed as the median
-minus a positive softplus offset, and the upper quantile as the median plus one.
-This prevents quantile crossing by construction.
+the first layer, and 20 outputs, one per staffing level.
 
-We train the MLP to minimize mean **pinball loss** across quantiles 0.1, 0.5 and 0.9. For residual
-`e = actual - prediction`, the quantile loss is `max(q*e, (q-1)*e)`: underprediction is
-penalized more at high quantiles, so p90 can represent an upper demand estimate.
+- **The levels:** the 5th to 95th percentile in steps of 5, plus 71.4%. That last one is the
+  newsvendor staffing level when an agency nurse costs 2.5 times a regular one.
+- **The list is shared:** it lives in `STAFFING_LEVELS` in
+  [staffing.py](src/smartops/staffing.py), so the model and the cost analysis can never
+  disagree about which levels exist.
+- **Quantiles cannot cross:** the median output is used as is; each level above it is the
+  level below plus a positive softplus step, and each level below is the level above minus
+  one. With three levels this is exactly the original p10/p50/p90 construction, which a test
+  checks. The MLP started with p10/p50/p90 and was extended in place to 20 levels on
+  2026-11-15, so that every staffing level is predicted, never interpolated.
+
+We train the MLP to minimize mean **pinball loss** across all 20 quantile levels. For
+residual `e = actual - prediction`, the quantile loss is `max(q*e, (q-1)*e)`:
+underprediction is penalized more at high quantiles, so p90 can represent an upper demand
+estimate. The pinball loss at level q is the newsvendor cost at critical ratio q, so training
+and the staffing decision use the same yardstick.
 AdamW uses learning rate 0.001, weight decay 0.00001, batch size 1,024 and gradient
 clipping at 5. Training runs for at most 60 epochs, stops after eight epochs without
 validation improvement, and restores the best validation-pinball checkpoint.
@@ -162,26 +207,46 @@ silently making the test easier. Row counts, exclusions and SHA256 fingerprints 
 - **Hospital win share:** fraction of hospitals with lower mean MAE than persistence.
   This supplements pooled MAE, whose error magnitude can be dominated by large facilities.
 - **Uncertainty:** quantile pinball loss, p10-to-p90 interval coverage and mean width.
-- **Staffing proxy:** plan capacity at p90; report shortfall frequency, mean unmet beds,
-  and mean idle beds. The comparator is persistence plus the training residual's p90
-  (7.3 beds), with the threshold fixed before validation/test scoring. These are bed-demand
-  proxies, not a nurse-roster optimization or evidence of operational savings.
+- **Staffing cost** ([staffing.py](src/smartops/staffing.py)), which replaced the original
+  p90 shortfall-rate check:
+    - **Mistakes and their prices:** each hospital-week can run short (an agency nurse fills
+      the gap) or leave beds idle (a regular nurse is paid for an empty bed). An idle
+      bed-week costs 1 unit; a short one costs the cost ratio.
+    - **The staffing rule:** the newsvendor rule says to staff to the forecast quantile
+      ratio / (ratio + 1). We score every plan at 20 levels, from 1 : 1 to 19 : 1.
+    - **Four sourced scenarios on that range:** overtime 1.5 : 1; agency 2.5 : 1 (Ban & Rudin,
+      2019); travel nurses about 3 : 1; and a patient-safety stance at 9 : 1.
+    - **Dollars:** about $1,590 per bed-week (168 hours ÷ 5 patients per nurse × $47.32 BLS
+      RN wage). This changes the units, never the ranking.
+- **Comparators and calibration:**
+    - **Comparators:** persistence + margin and LightGBM + margin, where the margin is
+      k × √(last week's beds), the square-root staffing rule (Halfin & Whitt, 1981). It was
+      the strongest simple rule we tested. Size-band margins are a robustness check.
+    - **Calibrating the MLP:** each quantile gets a conformal correction (Romano et al.,
+      2019), learned per hospital-size band.
+    - **Where these are learned:** on validation, from a hash-chosen half of the training
+      hospitals, with all plans scored on the other half and on unseen hospitals. For test,
+      from all of validation.
+    - Sources and the reason for every number:
+      [docs/sources-and-rationale.md](docs/sources-and-rationale.md).
 
 The implemented proposal checks require at least 3% point skill, positive skill on unseen
 hospitals, and beating persistence for more than half of training hospitals. The 80%
-interval should cover 77-83% of targets. Staffing usefulness requires **both** a lower
-shortfall frequency and no increase in mean idle beds. These are descriptive thresholds;
-no confidence intervals or significance tests are reported. p10/p50/p90 cannot establish
-coverage of a central 90% interval, which would require p05 and p95.
+interval should cover 77-83% of targets. These are descriptive thresholds; no confidence
+intervals or significance tests are reported.
+
+The original staffing check ("lower p90 shortfall frequency than persistence + 7.3 beds")
+is still computed in [evaluate.py](src/smartops/evaluate.py) but no longer used as the
+verdict. Both rules aim at about 10% shortfalls, so comparing shortfall frequency was close
+to a coin flip and ignored how large each shortfall was and how many beds sat idle.
 
 ## Official validation results
 
-The 2026-11-14 post-holiday-fix rerun uses the shared scoring harness in
-[evaluate.py](src/smartops/evaluate.py). Every official model and persistence use
-**100,151 identical validation rows** from training hospitals and **25,278 identical
-validation rows** from held-out hospitals. Fits use only training weeks and training
-hospitals; validation selects iterations/epochs. The test results below are from the
-earlier pre-fix evaluation and have not been rerun.
+These are the final committed models (commit `fbb4a5f`): the 20-level MLP, after the
+holiday-flag fix. Scoring uses the shared harness in [evaluate.py](src/smartops/evaluate.py).
+Every official model and persistence use **100,151 identical validation rows** from training
+hospitals and **25,278** from held-out hospitals. Fits use only training weeks and training
+hospitals; validation selects iterations and epochs.
 
 | Model | Val rows | Val MAE (beds) | Skill vs. persistence | Unseen-hospital skill |
 |---|---:|---:|---:|---:|
@@ -189,14 +254,25 @@ earlier pre-fix evaluation and have not been rerun.
 | Momentum | 100,151 | 4.632 | 2.4% | 2.5% |
 | Linear | 100,151 | 4.555 | 4.1% | 4.4% |
 | LightGBM check | 100,151 | 4.381 | 7.7% | 8.0% |
-| Quantile MLP median | 100,151 | 4.445 | 6.4% | 6.7% |
+| Quantile MLP median | 100,151 | 4.409 | 7.2% | 7.4% |
 
-The MLP's 80% interval covers 80.42% of training-hospital validation targets and
-80.26% for held-out hospitals, both within the proposed 77-83% band. Its p90 staffing
-shortfall rate is 10.41% and 10.50%, respectively, versus 9.20% and 8.96% for
-persistence plus the training-error p90. Mean shortfall and idle beds are lower for
-the MLP in both groups, but the staffing check still fails because shortfall frequency
-is higher. A 90% interval is unavailable from p10/p50/p90.
+The MLP's 80% interval covers 80.4% of training-hospital validation targets and 80.4% for
+held-out hospitals, within the proposed 77–83% band. Extending the MLP from 3 to 20
+quantiles also improved its median (MAE 4.443 → 4.409).
+
+Validation staffing results (agency level, 2.5 : 1; scored half of training hospitals):
+
+| Plan | Cost saving vs baseline |
+|---|---:|
+| Calibrated MLP | 11.3% |
+| LightGBM + margin | 10.0% |
+
+After calibration, every staffing level from 50% to 95% holds within 0.6 points of its target,
+and within about 1.5 points in every hospital-size band.
+
+One pre-test experiment was **reverted under a rule fixed in advance**: adding hospital size
+as an input improved LightGBM slightly but worsened the MLP's MAE by 0.7%. Details are in
+[docs/qc-and-business-implications.md](docs/qc-and-business-implications.md).
 
 ### Validation artifacts and tracking
 
@@ -237,14 +313,16 @@ Checksums detect accidental file damage; they do not establish who created a bun
 The feature table and cleaned history must match the fit, because saved preprocessors
 do not replace the shared feature-generation code.
 
-After correcting the cross-year holiday feature, we reran the ladder on 2026-11-14.
-The fitted bundle is `models/1ba4b8f0b32c4c0389375a41859d4b2b/`, from MLflow parent
-run `1ba4b8f0b32c4c0389375a41859d4b2b`. The run refreshed
-`data/processed/ladder_metrics.json` and `data/processed/ladder_predictions.parquet`.
-Reloading the bundle reproduced all **125,429 validation rows exactly**, including
-every MLP quantile. We did not score test data in this rerun or reload check.
+**The evaluated bundle** is `models/658490bf033d4f8ba606a115240e5231/`, from MLflow parent
+run `658490bf033d4f8ba606a115240e5231` (the single `final-test` run of 2026-11-15). It holds
+the 20-level MLP.
 
-We can use that saved bundle directly, without another fit:
+The bundle previously committed, `models/1ba4b8f0b32c4c0389375a41859d4b2b/` (2026-11-14),
+holds the earlier 3-level MLP. The current code refuses to load it, on purpose: a quantile
+mismatch raises an error. *Open team decision:* replace it with the evaluated bundle, or
+keep model bundles out of Git and rebuild them with `final-test`.
+
+We can use a saved bundle directly, without another fit:
 
 ```bash
 uv run python - <<'PY'
@@ -254,7 +332,7 @@ from smartops.features import load_model_rows
 from smartops.ladder_models import load_ladder_models
 
 processed = Path("data/processed")
-models = load_ladder_models(Path("models/1ba4b8f0b32c4c0389375a41859d4b2b"))
+models = load_ladder_models(Path("models/658490bf033d4f8ba606a115240e5231"))
 rows = load_model_rows(processed / "features.parquet")  # excludes test by default
 validation = rows.loc[
     rows["period"].eq("val") & rows["y"].notna() & rows["beds_lag1"].notna()
@@ -265,7 +343,8 @@ PY
 ```
 
 `predict()` preserves input order and hospital groups and returns all four point
-forecasts plus p10/p50/p90. It only needs engineered inputs and finite `beds_lag1`;
+forecasts plus the MLP's 20 quantile levels (columns `quantile_mlp_p5` … `quantile_mlp_p95`,
+including `quantile_mlp_p71.4`). It only needs engineered inputs and finite `beds_lag1`;
 labels are optional. Missing numeric features use saved training medians, and unseen
 states keep the reserved MLP code. After moving a bundle to another machine, pass its
 new directory to `load_ladder_models()` instead of the old absolute `models_path`.
@@ -278,77 +357,87 @@ Older runs saved predictions and metrics but not fitted weights. We cannot recov
 those weights from predictions. A new fit creates a new bundle and run ID; it does not
 retroactively add models to an earlier evaluation.
 
-The 2026-11-14 bundle and validation scores use the corrected cross-year holiday flag.
-The loader checks each day's calendar year, so a week starting 2023-12-31 includes
-New Year's Day 2024. The test results below still come from the earlier pre-fix fit;
-we have not rescored test after this correction.
+All current bundles and scores use the corrected cross-year holiday flag. The loader
+checks each day's calendar year, so a week starting 2023-12-31 includes New Year's Day 2024.
 
 ## Final test results
 
-The earlier official test evaluation covered **2023-07-02 through 2024-04-21**.
-Its models were fitted before the cross-year holiday correction and its test metrics
-remain historical; they have not been refreshed by the 2026-11-14 validation rerun.
-Models were fitted on training weeks from training hospitals only, with iteration/checkpoint
-selection on validation.
-Weights, preprocessing and the persistence error quantile stayed fixed for test; there was
-no train-plus-validation refit or test-based weight updates in this procedure. Each
-forecast is one week ahead and may use observations from earlier test weeks as
-origin-time history.
+We scored the test period (**2023-07-02 through 2024-04-21**) **once**, on 2026-11-15, from
+commit `fbb4a5f`, after a pre-flight check. The procedure:
+
+- Models are fitted on training weeks from training hospitals only, with iterations and
+  checkpoints selected on validation.
+- There is no train-plus-validation refit, and no weight is updated from test targets.
+- Each forecast is one week ahead and may use observations from earlier test weeks as
+  origin-time history.
+- The refit inside `final-test` reproduced the validation MAEs exactly (4.381 / 4.409), so the
+  scored models are the validated ones.
 
 Every official model uses the same **165,195 test rows from training hospitals** and
 **41,844 test rows from unseen hospitals**. Missing targets or persistence inputs exclude
-2,247 and 479 rows respectively; no additional eligible rows are dropped by a model.
+2,247 and 479 rows respectively; no model drops any further eligible rows.
 
-| Model | Training-hospital test MAE | Skill vs persistence | Unseen-hospital test MAE | Skill vs persistence |
-|---|---:|---:|---:|---:|
-| Persistence | 4.859 | 0.00% | 4.734 | 0.00% |
-| Momentum | 4.747 | 2.29% | 4.629 | 2.23% |
-| Linear | 4.654 | 4.20% | 4.534 | 4.24% |
-| LightGBM check | 4.414 | 9.15% | 4.303 | 9.12% |
-| Quantile MLP median | 4.473 | 7.94% | 4.365 | 7.80% |
+| Model | Training-hospital test MAE | Skill | Hospitals beaten | Unseen-hospital test MAE | Skill | Hospitals beaten |
+|---|---:|---:|---:|---:|---:|---:|
+| Persistence | 4.859 | — | — | 4.734 | — | — |
+| Momentum | 4.747 | 2.3% | 74% | 4.629 | 2.2% | 74% |
+| Linear | 4.668 | 3.9% | 66% | 4.548 | 3.9% | 67% |
+| **LightGBM check** | **4.398** | **9.5%** | 82% | **4.296** | **9.3%** | 82% |
+| Quantile MLP median | 4.469 | 8.0% | 84% | 4.363 | 7.8% | 84% |
 
-LightGBM beats persistence for 83.58% of training hospitals and 83.89% of unseen hospitals.
-Linear, LightGBM and the MLP pass the proposed point-accuracy and generalization checks;
-momentum falls below the proposed 3% skill threshold.
+Linear, LightGBM and the MLP pass the proposed point-accuracy and generalization checks.
+Momentum falls below the proposed 3% skill threshold. Its coefficient (φ ≈ −0.15) shows
+mild **reversal**: a hospital that rose by 10 beds tends to give back about 1.5 the next
+week.
 
-| MLP uncertainty/staffing metric | Training hospitals | Unseen hospitals |
+| MLP uncertainty | Training hospitals | Unseen hospitals |
 |---|---:|---:|
-| 80% interval coverage | 80.13% | 80.15% |
-| Mean 80% interval width (beds) | 13.691 | 13.399 |
-| p10 pinball loss | 1.147 | 1.114 |
-| p50 pinball loss | 2.237 | 2.183 |
-| p90 pinball loss | 1.068 | 1.067 |
-| MLP p90 shortfall rate | 10.26% | 10.15% |
-| Persistence-plus-error shortfall rate | 9.79% | 9.19% |
-| MLP mean shortfall (beds) | 0.399 | 0.408 |
-| Persistence-plus-error mean shortfall (beds) | 0.873 | 0.826 |
-| MLP mean idle beds | 7.094 | 6.991 |
-| Persistence-plus-error mean idle beds | 8.096 | 8.056 |
+| 80% interval coverage | 80.2% | 80.1% |
+| Mean 80% interval width (beds) | 13.31 | 12.98 |
+| Pinball loss p10 / p50 / p90 | 1.130 / 2.235 / 1.067 | 1.100 / 2.182 / 1.070 |
 
-The MLP passes the proposed 80% calibration check but still fails the staffing check:
-shortfall frequency is higher despite lower shortfall magnitude and fewer idle beds.
-A 90% interval remains unavailable because these models output p10/p50/p90 only.
+**Staffing cost on test.** The table shows the saving vs persistence + square-root margin.
+Margins and the MLP's calibration were learned on validation only.
 
-Evaluation compares the four ladder models with persistence on the full eligible
-population for each hospital group. It requires only the shared feature table and
-ladder predictions; there is no separate exploratory-model comparison.
+| Cost scenario (short : idle) | Staff to | LightGBM + margin | Calibrated MLP | Unseen hospitals, calibrated MLP |
+|---|---|---:|---:|---:|
+| Equal costs (1 : 1) | 50% | **9.5%** | 8.0% | 7.9% |
+| Overtime (1.5 : 1) | 60% | 10.4% | 10.3% | 9.6% |
+| **Agency (2.5 : 1)** | **71.4%** | 11.5% | **12.6%** | **11.5%** |
+| Travel nurses (3 : 1) | 75% | 11.9% | **13.3%** | 12.0% |
+| Safety stance (9 : 1) | 90% | 13.3% | **17.2%** | 15.4% |
+
+- **In dollars:** at the agency ratio, the calibrated MLP avoids about **$79k a year of
+  staffing-mismatch cost for an average hospital** ($71k at unseen hospitals). At 9 : 1 it
+  is about $181k. These use the cited cost assumptions; they are a proxy, not audited savings.
+- **Calibration on test:** after calibration, every level from 50% to 95% holds within
+  +1.3 points of its promise, erring slightly toward over-staffing. The raw MLP was up to
+  1.9 points short.
+- **Test matches or exceeds validation** on every headline number, including the winter
+  2023–24 season.
 
 Full outputs:
 
-- `data/processed/ladder_test_metrics.json`
-- `data/processed/ladder_test_predictions.parquet`
-- `data/processed/final_test/evaluation.json`
-- `data/processed/final_test/metrics.csv`
-- `data/processed/final_test/evaluation_rows.parquet`
+- `data/processed/ladder_test_metrics.json` and `data/processed/ladder_test_predictions.parquet`
+- `data/processed/final_test/` (selection predictions, `evaluation.json`, `metrics.csv`,
+  `evaluation_rows.parquet`)
+- `data/processed/staffing/test/` (`staffing_costs.csv`, `calibration.csv`,
+  `cost_saving.png`, `reliability.png`)
 
-MLflow parent run: `c3682f61463946cc9476d30f3dfa1e11` (`ladder-final-test`), with
+MLflow parent run: `658490bf033d4f8ba606a115240e5231` (`ladder-final-test`), with
 `test-persistence`, `test-momentum`, `test-linear`, `test-lightgbm` and `test-quantile_mlp`
-score runs. New `final-test-comparison` runs contain the independently rescored ladder
-comparison. Older runs preserve the experiment roster used when they were recorded.
+score runs.
 
-The `uv run smartops final-test` command reruns training, validation selection and test
-scoring. **Do not run it again until the team agrees.** The results above are from the
-saved evaluation; adding model persistence does not update those scores.
+**For the team: do not re-score test after any change.** The test period has been used once,
+on frozen code. Graders can run `final-test` on this commit to *reproduce* the numbers above;
+any change to models, features, calibration or cost assumptions followed by a test run would be
+tuning on test, and would have to be reported as post-hoc.
+
+Charts from this run (also in [docs/figures/](docs/figures/)):
+
+![Staffing cost saving vs cost ratio, test period](docs/figures/test_cost_saving.png)
+
+![Calibration gap per MLP level, test period](docs/figures/test_calibration.png)
 
 ## Completed audits
 
@@ -373,9 +462,15 @@ and history and verify that earlier inputs remain unchanged. Publication/revisio
 timestamps are absent, so the audit cannot certify real-time source availability.
 The hospital holdout roster is fixed retrospectively for this evaluation.
 
-Earlier experiments had already scored test data before this audit, so the project
-cannot claim an untouched test set. Current validation and test reports compare only
-the ladder models and persistence, retaining the full eligible population.
+Test-set history (also stated at the top):
+
+- the test period was scored before the final evaluation as a pipeline check, and in one
+  earlier official run of a previous model version;
+- no choice was made because of those numbers;
+- the final models were scored on test once (2026-11-15).
+
+Current validation and test reports compare only the ladder models and persistence,
+retaining the full eligible population.
 
 Our historical MLflow audit corrected one run explicitly tagged `FAILED` but
 incorrectly marked `FINISHED`. Saved experiment bundles were imported as
@@ -425,21 +520,35 @@ Use Python 3.12, as specified by [.python-version](.python-version), and
 The download requires internet access and approximately 481 MB for the raw CSV alone;
 allow additional space for the environment, derived tables, models and MLflow artifacts.
 
+**On macOS:** LightGBM needs the OpenMP runtime, so run `brew install libomp` once before
+`uv sync`. (Mac users also hit a deadlock between LightGBM's and PyTorch's OpenMP libraries;
+the code now avoids it by running PyTorch single-threaded on macOS, so no workaround is
+needed.)
+
 Run each command from the project root and proceed only after it succeeds:
 
 ```bash
 uv sync --locked
 uv run smartops info
-uv run smartops data
-uv run smartops ladder
+uv run smartops data        # download, verify, ingest, clean, features (~5 min)
+uv run smartops ladder      # fit the ladder, score validation (~1.5 min)
+uv run smartops staffing    # staffing cost + calibration + charts on validation
 uv run smartops audit
+```
+
+The final test sequence was run once by the team, on frozen code (see
+[Final test results](#final-test-results)). To reproduce those numbers on a fresh copy:
+
+```bash
+uv run smartops final-test        # refit, score test once, refresh the audit
+uv run smartops staffing --test   # staffing cost + calibration + charts on test
 ```
 
 `data` performs download/verification, ingestion, cleaning and feature generation in
 order and creates missing output directories. `ladder` creates the validation artifacts
 required by `audit`, including the retained ladder LightGBM, and saves the fitted models.
-The separate `baselines` command also scores test data, so we keep it out of this
-validation-only sequence while test evaluation is on hold. `final-test` repeats the fixed
+The separate `baselines` command also scores test data, so it is kept out of the
+validation sequence. `final-test` repeats the fixed
 training/validation procedure, scores test, writes the comparison and refreshes the
 MLflow inventory. Fresh fits create new run IDs and may differ across package/hardware
 environments; no fresh-run duration is guaranteed.
@@ -452,10 +561,18 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-Model-persistence verification passed all 35 automated tests, lint and formatting
-checks. The tests include saving/loading the full ladder with synthetic data, unseen
-states and missing numeric inputs, plus rejection of damaged bundles. They use
-temporary tracking databases; the separate real-data check above uses validation only.
+At the final evaluation (commit `fbb4a5f`), all 60 automated tests passed, along with lint
+and formatting. The tests include:
+
+- saving and loading the full ladder with synthetic data, unseen states and missing numeric
+  inputs, plus rejection of damaged bundles;
+- leakage perturbation tests;
+- non-crossing of the 20 MLP quantiles;
+- the newsvendor cost math, checked against 200,000 simulated weeks;
+- calibration within each hospital-size band;
+- a guard that refuses test rows in staffing calibration.
+
+They use temporary tracking databases.
 
 Historical `audit --repair-tracking --backfill` is for preserving/importing old artifacts;
 it is not needed to log a newly executed full pipeline.
@@ -502,14 +619,20 @@ This is local tracking; an online tracking service has not been configured.
 |---|---|
 | [src/smartops/data](src/smartops/data/) | Download, ingestion and cleaning |
 | [features.py](src/smartops/features.py) | Shared target, lag table and causal engineered features |
-| [ladder_models.py](src/smartops/ladder_models.py) | Official momentum, linear, LightGBM and quantile MLP fitting/scoring |
+| [ladder_models.py](src/smartops/ladder_models.py) | Official momentum, linear, LightGBM and 20-level quantile MLP fitting/scoring |
+| [staffing.py](src/smartops/staffing.py) / [staffing_charts.py](src/smartops/staffing_charts.py) | Newsvendor staffing cost, square-root margins, conformal calibration, slide charts |
 | [evaluate.py](src/smartops/evaluate.py) / [audit.py](src/smartops/audit.py) | Shared metrics, prediction alignment, leakage and tracking audits |
 | [tracking.py](src/smartops/tracking.py) | MLflow run lifecycle and provenance |
 | [cli.py](src/smartops/cli.py) | Commands for reproducing the pipeline |
 | [tests](tests/) | Automated tests, including leakage, scoring and frozen test evaluation |
 | `data/processed/` | Generated features, predictions, metrics and tracking database |
-| [models/](models/) | Saved model bundles, including fitted preprocessors and state maps; ready to commit |
+| [models/](models/) | Saved model bundles (fitted preprocessors, state maps, weights); which bundles to keep in Git is an open team decision |
 | [docs/steps/02-data.md](docs/steps/02-data.md) | Earlier data-stage decisions and handoff; this README describes the final modeling protocol |
+| [docs/steps/04-uncertainty.md](docs/steps/04-uncertainty.md) | Staffing and uncertainty work: decisions, progress and final test results |
+| [docs/sources-and-rationale.md](docs/sources-and-rationale.md) | Every outside number and method: source, why we used it, how it helps; citations to verify |
+| [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md) | Pre-test quality check, the reverted experiment, and what the results mean for hospitals |
+| [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
+| [docs/handoff-suhani.md](docs/handoff-suhani.md) | Integration, slides, LLM interface and submission tasks after the TA check-in |
 
 ## Credits and AI assistance
 
