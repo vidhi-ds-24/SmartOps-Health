@@ -326,10 +326,12 @@ def calibrate_mlp_level(calibration: pd.DataFrame, level: float) -> dict | None:
     correction then covers demand `level` of the time on similar rows. (Team decision
     2026-11-15, option b.)
 
-    It is exactly the square-root margin the comparators get (learn_margin, shape "sqrt"),
-    learned on the same calibration hospitals, with the MLP's own quantile as the "point
-    forecast". So every plan is calibrated on the same rows the same way; the MLP's
-    correction is just much smaller, because its quantiles are already nearly calibrated.
+    One correction PER HOSPITAL-SIZE BAND (team decision A, 2026-11-15), not one shared
+    sqrt(size) correction. QC on validation showed a shared correction was right on average
+    but wrong by size: the 90% plan covered 92.6% of weeks in hospitals of <=10 beds and only
+    85.3% in hospitals of >400 beds. Per band it is 89.4% to 90.5% everywhere, at slightly
+    lower total cost. It is learn_margin(shape="size_bands"), the comparators' robustness
+    margin, applied to the MLP's own quantile, on the same calibration hospitals.
 
     Returns:
         The margin dict for margin_plan(), or None if the MLP does not predict this level.
@@ -338,7 +340,7 @@ def calibrate_mlp_level(calibration: pd.DataFrame, level: float) -> dict | None:
     if column not in calibration:
         return None
     return learn_margin(
-        calibration["y"], calibration[column], calibration["beds_lag1"], level, shape="sqrt"
+        calibration["y"], calibration[column], calibration["beds_lag1"], level, shape="size_bands"
     )
 
 

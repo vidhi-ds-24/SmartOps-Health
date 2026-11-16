@@ -124,3 +124,12 @@ disclosure line.
 - **Next: Stage 5.** Write a test mode for `run_staffing` (margins and MLP calibration learned
   on all validation rows, `allow_test=True`) and a `smartops staffing` CLI. Then run `final-test`
   once and staffing on test, and update the README tables and the disclosure line.
+- **Part 4 committed** (`f549cb1`): `run_staffing_test()` (calibration on all validation rows,
+  refuses test rows in the calibration file) and the `smartops staffing [--test]` CLI.
+- **Pre-test QC** (see `docs/qc-and-business-implications.md`):
+  - **A, kept:** the MLP is calibrated per hospital-size band. Coverage is 89.4–90.5% at every
+    size, and savings at 9 : 1 are 16.9%.
+  - **B, reverted by the pre-agreed rule:** the hospital-size input made the MLP's MAE 0.5–0.7%
+    worse, although LightGBM improved slightly.
+  - **C, skipped:** COVID/flu inputs would make the model more COVID-dependent.
+- **Next:** commit part 5, freeze everything, run `final-test` once, then `staffing --test`.

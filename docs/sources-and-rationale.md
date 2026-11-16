@@ -149,9 +149,9 @@ shape (validation, held-out half of training hospitals; lower is better):
 **How it makes the result better.** It makes the claim honest. On validation (preliminary,
 2026-11-15, 20-level calibrated MLP; scored training hospitals):
 
-- At the agency level (2.5 : 1), the calibrated MLP is 11.2% cheaper than the square-root
+- At the agency level (2.5 : 1), the calibrated MLP is 11.3% cheaper than the square-root
   baseline, and LightGBM plus the same margin is 10.0% cheaper.
-- At 9 : 1, the figures are 16.1% and 12.3%. The MLP's edge grows as shortages get costlier;
+- At 9 : 1, the figures are 16.9% and 12.3%. The MLP's edge grows as shortages get costlier;
   below about 2 : 1, LightGBM plus a margin is as good or slightly better.
 - The size-band check agrees within a point, so the result does not hinge on the
   square-root assumption.
@@ -166,14 +166,19 @@ It is implemented as `learn_margin()` and `margin_plan()` in `staffing.py`.
 
 The MLP's 20 levels are each shifted by a small correction learned on the calibration
 hospitals, so every level holds as often as it promises. In the staffing range (50% to 95%),
-the worst miss drops from 3.0 points to 0.6 points (validation, 2026-11-15).
+the worst miss drops from 3.0 points to 0.6 points, and it holds within each hospital-size band
+(validation, 2026-11-15).
 
 **What it is.** [Romano, Patterson & Candès (2019)](https://arxiv.org/abs/1905.03222)
 (cited from memory; verify) calibrate a quantile model on rows it never trained on. For each
 level, they measure how far actual values landed above the predicted quantile and shift the
-quantile by that amount. We use the square-root-scaled version: the correction is
-k x sqrt(last week's beds). It is learned with the same function and on the same calibration
-hospitals as the comparators' margins.
+quantile by that amount. We learn **one correction per hospital-size band** (10 bands by
+last week's beds), with the same function and on the same calibration hospitals as the
+comparators' margins.
+
+A single square-root-scaled correction was tried first. It was right on average but wrong by
+size: the 90% plan covered 92.6% of weeks at hospitals of ≤10 beds and 85.3% at hospitals of
+>400 beds. Per band, every size is 89.4–90.5% (see `qc-and-business-implications.md`).
 
 **Why we needed it.** Before calibration, the levels between 45% and 85% ran 1 to 3 points
 short. For example, the agency level (71.4%) covered only 69.3% of weeks, so a coordinator
@@ -181,11 +186,11 @@ staffing to it would run short slightly more often than promised.
 
 **How it makes the model better.**
 
-- It makes the promise in each staffing plan true: the 71.4% plan now covers 70.9% of weeks.
-- It treats the MLP exactly like the comparators: every plan gets one correction learned on
-  the same rows.
-- The cost effect is small (+0.1 to +0.2 points of saving). The value is honesty, not
-  savings.
+- It makes the promise in each staffing plan true, for small and large hospitals alike.
+- It treats the MLP like the comparators: every plan gets a correction learned on the same
+  rows.
+- Savings rise slightly, mostly at high levels (9 : 1 goes from 16.0% raw to 16.9%
+  calibrated). The main value is honesty.
 
 ## Methods underneath the models
 

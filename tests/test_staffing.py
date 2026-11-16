@@ -277,3 +277,31 @@ def test_final_test_run_refuses_test_rows_in_the_calibration_file(tmp_path):
     _split_rows(rng, "test").to_parquet(tmp_path / "test.parquet")
     with pytest.raises(ValueError, match="test rows"):
         run_staffing_test(tmp_path / "val.parquet", tmp_path / "test.parquet", tmp_path / "out")
+
+
+def test_calibration_is_correct_within_each_hospital_size():
+    # Decision A: the MLP's 90th percentile is too HIGH for small hospitals and too LOW for
+    # large ones, but right on average. A single shared correction cannot fix both; one
+    # correction per size band must bring every size to about 90%.
+    rng = np.random.default_rng(13)
+
+    def rows(n):
+        beds = np.where(np.arange(n) % 2 == 0, 10.0, 500.0)
+        y = beds + rng.normal(0, np.sqrt(beds), n)
+        bias = np.where(beds < 100, +2.0, -2.0) * np.sqrt(beds)  # small over, large under
+        return pd.DataFrame(
+            {"y": y, "beds_lag1": beds, "quantile_mlp_p90": beds + 1.2816 * np.sqrt(beds) + bias}
+        )
+
+    calibration, evaluation = rows(40_000), rows(40_000)
+    table = calibration_table({"eval": evaluation}, levels=[0.9], calibration=calibration)
+    assert table.loc[table["version"].eq("calibrated"), "observed_share_below"].item() == (
+        pytest.approx(0.9, abs=0.01)
+    )
+    from smartops.staffing import calibrate_mlp_level
+
+    margin = calibrate_mlp_level(calibration, 0.9)
+    plan = margin_plan(evaluation["quantile_mlp_p90"], evaluation["beds_lag1"], margin)
+    for size in (10.0, 500.0):
+        mask = evaluation["beds_lag1"].eq(size)
+        assert (evaluation["y"][mask] <= plan[mask]).mean() == pytest.approx(0.9, abs=0.015)
