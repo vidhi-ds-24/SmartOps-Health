@@ -54,13 +54,15 @@ from smartops.config import RANDOM_SEED
 # nurse ... our assumption is a modest estimate". This is the cost ratio short : idle.
 AGENCY_MULTIPLE = 2.5
 
-# Patients per nurse. Ban & Rudin (2019) assume 1 nurse to 5 patients; 1:5 is also
-# California's legal minimum for medical-surgical units. It turns beds into nurses.
+# Patients per nurse: Ban & Rudin (2019) assume 1 nurse to 5 patients. It turns beds into
+# nurses.
 PATIENTS_PER_NURSE = 5
 
 # US registered nurse mean hourly wage, BLS Occupational Employment and Wage Statistics,
-# May 2024, SOC 29-1141: about $47.32/hour (= $98,430/year / 2,080 hours).
-# Verify against bls.gov/oes before quoting it in the final write-up.
+# May 2024, SOC 29-1141: about $47.32/hour (= $98,430/year / 2,080 hours), via secondary sites.
+# Checked 2026-11-15: the BLS API's current release (May 2025) gives $48.76/hour. Kept at 47.32
+# because results were frozen before the check; using 48.76 would raise dollar figures ~3%
+# and change no percentage or ranking.
 RN_HOURLY_WAGE_USD = 47.32
 
 # An occupied bed needs nursing around the clock: 24 hours x 7 days.

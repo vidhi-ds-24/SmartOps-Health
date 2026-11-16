@@ -306,7 +306,7 @@ Both respect `SMARTOPS_LLM_MODE`, so graders run them with the default `replay` 
 **Never cut:** the number check, `llm/calls.jsonl` replay, or the hand labels. Those are the
 course requirements.
 
-## 6. Decisions the team owes Suhani (before Step 4c)
+## 6. Decisions the team owes Suhani (before Step 7c, the live run)
 
 1. **Whose API key** generates `llm/calls.jsonl` once (≈ 60–90 calls including retries; small
    cost).

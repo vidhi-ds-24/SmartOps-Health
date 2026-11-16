@@ -1,7 +1,9 @@
 # Plan to final submission (Tue 2026-11-17, night)
 
-*Written 2026-11-15 (Sun night) by Vidhi. **Everything is due Tue 11/17 night**: slides, final
-doc and zip. **Every team member has a technical contribution.** Suhani's is the LLM
+*Written 2026-11-15 (Sun night) by Vidhi. **Slides are due Tue 11/17, 11:59 pm**, and that is
+the project freeze: nothing in the project changes after it. **The written document (3–4 page
+PDF) and the zip are due Mon 11/23, 11:59 pm** (course page), so they can address questions
+from the talk. **Every team member has a technical contribution.** Suhani's is the LLM
 explanation interface, end to end. The integration chores are spread out so she has time to
 build it. **The split is a proposal; confirm it at the next check-in.***
 
@@ -68,14 +70,20 @@ Read first (20 min): the [README](../README.md) top section,
 
 ### 1. Slides: 7 minutes, three parts (everyone writes their own; Suhani assembles)
 
+The course fixes the order and the minutes: what the project is (2), how the team went about it
+(2: plan vs what we did, a dead end, the data-to-model handoff, what we'd do with three more
+weeks), and results (3: model vs baseline on held-out data, what the data did to the result, **one
+case where it fails**). Expect the question "show us a case where it fails". Vidhi's draft slides
+are in [slides/vidhi-uncertainty-staffing.md](slides/vidhi-uncertainty-staffing.md).
+
 | Part (time) | Slide | Content and source |
 | --- | --- | --- |
-| Intro (≈1.5 min) | Problem | Coordinators book flexible staff a week ahead without knowing demand ("why" paragraph in the QC doc) |
+| What the project is (2 min) | Problem | Coordinators book flexible staff a week ahead without knowing demand ("why" paragraph in the QC doc) |
 | | Data | HHS facility data, 5,172 hospitals, 2020–2024. The target is **all-cause** occupancy, not COVID. Splits by time and by hospital. Counts from the README "Data" section (Jiyao) |
-| Process (≈2.5 min) | Toolchain | uv, DuckDB/Parquet, CI, MLflow, leakage audit (17 checks), 60 tests, one-command CLI. **This answers "is it AI engineering?"** |
+| How we went about it as a team (2 min) | Toolchain | uv, DuckDB/Parquet, CI, MLflow, leakage audit (17 checks), 60 tests, one-command CLI. **This answers "is it AI engineering?"** |
 | | Model ladder | Persistence → momentum → linear → LightGBM → quantile MLP. Momentum φ ≈ −0.15 (mild reversal) answers the professor's "rate of change" question (Madhav) |
 | | What went wrong and how we handled it | (1) The old staffing check was a coin flip, so we built a cost-based newsvendor evaluation. (2) A weak percentage baseline was replaced by square-root staffing. (3) Calibration failed for large hospitals; fixed per size band. (4) A hospital-size input was **reverted under a rule fixed in advance**. (5) A Mac deadlock and an early test peek were found and disclosed (Vidhi, Madhav) |
-| Results (≈2.5 min) | Accuracy | Test table, including the monthly baseline row: 9.5% better than persistence; holds on unseen hospitals and in every size band |
+| Results (3 min) | Accuracy | Test table, including the monthly baseline row: 9.5% better than persistence; holds on unseen hospitals and in every size band |
 | | **Headline** | [figures/test_cost_saving.png](figures/test_cost_saving.png): the costlier a shortage, the more uncertainty saves. Agency scenario: 12.6%, about $79k per hospital per year |
 | | Trust | [figures/test_calibration.png](figures/test_calibration.png): every level holds within about 1 point of its promise |
 | | LLM demo | One explained recommendation, plus the number-check result on 30 cases |

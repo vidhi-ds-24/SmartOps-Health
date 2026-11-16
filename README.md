@@ -641,3 +641,6 @@ The data source is the US HHS facility-level hospital-capacity dataset linked ab
 We used AI coding assistance for implementation, audits and documentation. Reported
 metrics come from executed experiments and saved evaluation artifacts; methodological
 limitations and unsuccessful checks are included alongside the improvements.
+
+Full credits are in [CREDITS.md](CREDITS.md): the data source, every cited paper, the
+software, and **which AI assistant each team member used and for what**.

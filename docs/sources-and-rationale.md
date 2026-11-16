@@ -22,14 +22,13 @@ Anything other than "read in full text" must be checked before it goes on a slid
 | --- | --- | --- | --- |
 | Newsvendor model (classic operations research) | Staff to the b/(b+h) quantile of the forecast | `critical_ratio()` in `staffing.py` | Standard result; any OR textbook |
 | [Ban & Rudin (2019), *Operations Research*](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf) | Agency nurse = 2.5x regular cost; 1 nurse per 5 patients; ER staffing as a newsvendor | `AGENCY_MULTIPLE`, `PATIENTS_PER_NURSE` | Read in full text (Section 5) |
-| [US DOL Fact Sheet 17N](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses) | Overtime pay at 1.5x regular rate | Cost-ratio scenario 1.5 : 1 | Secondary (1.5x is the federal rule; confirm wording) |
+| [29 U.S.C. § 207](https://www.law.cornell.edu/uscode/text/29/207) (Fair Labor Standards Act); [DOL Fact Sheet 17N](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses) | Overtime at "not less than one and one-half times the regular rate"; §207(j) lets hospitals use 8 hours a day / 80 hours in 14 days | Cost-ratio scenario 1.5 : 1 | **Verified** (statute text, 2026-11-15) |
 | [CEPR travel-nurse pay analysis](https://cepr.net/?p=13101); [Advisory Board, Dec 2022](https://www.advisory.com/daily-briefing/2022/12/20/travel-nurse-pay) | Pandemic travel-nurse pay about 3x staff pay | Cost-ratio scenario 3 : 1 | Secondary; not peer reviewed |
 | [Needleman et al. (2011), *NEJM*](https://www.nmlegis.gov/handouts/LHHS%20081312%20Item%200%20NEJM%20Nurse%20Staffing.pdf) | Under-target RN staffing linked to higher mortality | Patient-safety scenario 9 : 1 (judgement, no dollar figure) | Secondary |
-| [BLS OEWS, RN wages (SOC 29-1141)](https://www.bls.gov/oes/current/oes291141.htm) | Mean RN wage about $47.32/hour (May 2024) | `RN_HOURLY_WAGE_USD` | Secondary; verify on bls.gov |
-| California nurse-ratio law (Title 22) | 1 nurse per 5 patients on medical-surgical units | Backs `PATIENTS_PER_NURSE` | From memory |
-| [Halfin & Whitt (1981), *Operations Research*](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) | Square-root staffing: safety capacity grows with the square root of load | Main comparator margin in `staffing.py` | From memory |
-| Koenker & Bassett (1978), *Econometrica* | Quantile regression and the pinball loss | The MLP's training loss in `ladder_models.py` | From memory |
-| Romano, Patterson & Candès (2019), *NeurIPS*, "Conformalized Quantile Regression" | Shift each predicted quantile by its observed miss on held-out rows | `calibrate_mlp_level()` in `staffing.py` | From memory |
+| [BLS OEWS, RN wages (SOC 29-1141)](https://www.bls.gov/oes/current/oes291141.htm) | Mean RN wage $47.32/hour (May 2024) | `RN_HOURLY_WAGE_USD` | **Partly verified:** the BLS API's current release (May 2025) gives $48.76/hour; the May 2024 value is from secondary sites (BLS blocks automated access) |
+| [Halfin & Whitt (1981), "Heavy-Traffic Limits for Queues with Many Exponential Servers", *Operations Research* 29(3), 567–588](https://doi.org/10.1287/opre.29.3.567) | Square-root staffing: safety capacity grows with the square root of load | Main comparator margin in `staffing.py` | **Verified** (Crossref, 2026-11-15) |
+| [Koenker & Bassett (1978), "Regression Quantiles", *Econometrica* 46(1), 33–50](https://doi.org/10.2307/1913643) | Quantile regression and the pinball loss | The MLP's training loss in `ladder_models.py` | **Verified** (Crossref, 2026-11-15) |
+| [Romano, Patterson & Candès (2019), "Conformalized Quantile Regression", arXiv:1905.03222](https://arxiv.org/abs/1905.03222) | Shift each predicted quantile by its observed miss on held-out rows | `calibrate_mlp_level()` in `staffing.py` | **Verified** (arXiv page: title, authors, 2019; venue not checked, so cite as arXiv) |
 | [Green, Savin & Savva (2013), *Management Science*](https://pubsonline.informs.org/doi/10.1287/mnsc.2013.1713) | Nurse staffing as a newsvendor ("Nursevendor") | Related work only; no numbers used | Paywalled; not read |
 
 ## Staffing decision: the newsvendor rule and the 2.5 : 1 cost ratio
@@ -102,12 +101,13 @@ express results in dollars; it can never change which model wins.
 
 - **168 hours:** an occupied bed needs nursing around the clock (24 x 7).
 - **5 patients per nurse:** the ratio [Ban & Rudin (2019)](https://lbsresearch.london.edu/id/eprint/966/1/BanRudin_BDNV_FINAL-onlineversion.pdf)
-  assume. It is also California's legal minimum for medical-surgical units (Title 22; cited
-  from memory, verify).
+  assume.
 - **$47.32 per hour:** US registered nurse mean wage, BLS Occupational Employment and Wage
-  Statistics, May 2024 ($98,430 a year / 2,080 hours). So far seen only on
-  [secondary sites](https://bls-wages.pages.dev/occupation/registered-nurses/); confirm on
-  [bls.gov](https://www.bls.gov/oes/current/oes291141.htm).
+  Statistics, May 2024 ($98,430 a year / 2,080 hours), from
+  [secondary sites](https://bls-wages.pages.dev/occupation/registered-nurses/). The BLS public
+  API's current release (May 2025) gives **$48.76/hour ($101,420/year)**. Using it would raise
+  every dollar figure by about 3% (e.g. $79k → $82k a year); percentages and model rankings are
+  unaffected. We keep $47.32 because results were frozen before the check.
 
 **Why it cannot change the winner.** The conversion multiplies short and idle costs by the
 same factor, so every model's cost is scaled equally. Bed-weeks answer "which model is
@@ -170,7 +170,7 @@ the worst miss drops from 3.0 points to 0.6 points, and it holds within each hos
 (validation, 2026-11-15).
 
 **What it is.** [Romano, Patterson & Candès (2019)](https://arxiv.org/abs/1905.03222)
-(cited from memory; verify) calibrate a quantile model on rows it never trained on. For each
+(verified on arXiv) calibrate a quantile model on rows it never trained on. For each
 level, they measure how far actual values landed above the predicted quantile and shift the
 quantile by that amount. We learn **one correction per hospital-size band** (10 bands by
 last week's beds), with the same function and on the same calibration hospitals as the
@@ -197,7 +197,7 @@ staffing to it would run short slightly more often than promised.
 Two standard forecasting ideas sit under the whole ladder: the pinball loss that trains the
 MLP's quantiles, and the persistence baseline every model is scored against.
 
-**Pinball (quantile) loss, Koenker & Bassett (1978), *Econometrica*** (from memory). For a
+**Pinball (quantile) loss, Koenker & Bassett (1978), *Econometrica*** (verified). For a
 target quantile q and error e = actual - prediction, the loss is max(q x e, (q - 1) x e).
 
 - At q = 0.9, under-predicting costs 9 times more than over-predicting, so the model learns
@@ -216,23 +216,26 @@ Athanasopoulos, *Forecasting: Principles and Practice*; from memory).
   differs between hospitals. That is why the ladder predicts the change from last week
   rather than the bed count.
 
-## Before the slides: citations to verify
+## Citation check (done 2026-11-15)
 
-Seven citations are not yet checked against the original. Tick each once someone has opened it.
+Checked against the source, or against the official registry when the publisher blocks
+automated access:
 
-- [ ] **BLS wage:** open [the OEWS table for SOC 29-1141](https://www.bls.gov/oes/current/oes291141.htm)
-      and confirm the May 2024 mean hourly wage ($47.32). Update `RN_HOURLY_WAGE_USD` if it differs.
-- [ ] **Halfin & Whitt (1981):** confirm title, volume and pages on the
-      [INFORMS page](https://pubsonline.informs.org/doi/10.1287/opre.29.3.567) before quoting it.
-- [ ] **Koenker & Bassett (1978):** confirm the *Econometrica* reference for the pinball loss.
-- [ ] **Romano, Patterson & Candès (2019):** confirm the NeurIPS reference and the
-      [arXiv link](https://arxiv.org/abs/1905.03222) for conformalized quantile regression.
-- [ ] **California Title 22 nurse ratio:** confirm 1 : 5 for medical-surgical units, or drop
-      the mention and keep Ban & Rudin alone.
-- [ ] **DOL overtime:** confirm the 1.5x wording on the
-      [fact sheet](https://www.dol.gov/agencies/whd/fact-sheets/17n-overtime-nurses), or cite
-      29 U.S.C. 207 instead.
-- [ ] **Travel-nurse figures:** label them "industry reports" on any slide; they are not peer reviewed.
+- [x] **Halfin & Whitt (1981):** title, journal, volume 29(3) and pages 567–588 confirmed via
+      Crossref.
+- [x] **Koenker & Bassett (1978):** "Regression Quantiles", *Econometrica* 46(1), 33–50,
+      confirmed via Crossref.
+- [x] **Romano, Patterson & Candès (2019):** title, authors and year confirmed on arXiv. The
+      venue was not confirmed, so cite it as arXiv:1905.03222.
+- [x] **Overtime 1.5x:** confirmed in the statute text, 29 U.S.C. § 207(a)(1) and (j).
+- [x] **California Title 22:** dropped. It was never verified, and Ban & Rudin already
+      justifies the 1 : 5 ratio.
+- [~] **BLS wage:** the current official figure is $48.76/hour (May 2025, BLS API). The $47.32
+      (May 2024) used in the frozen results could only be confirmed via secondary sites.
+      Dollar figures may be about 3% low; say so if asked.
+- [x] **Travel-nurse figures:** label them "industry reports" on any slide; they are not peer
+      reviewed.
+- [x] **Ban & Rudin (2019):** read in full earlier (Section 5).
 
-Validation numbers in this file are preliminary. The final cost results come from the single
-test run, after the MLP is retrained to the full quantile ladder.
+Some numbers in this file are from validation and are labelled as such. Final results are from
+the single test run; see the README and `docs/steps/04-uncertainty.md`.
