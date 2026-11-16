@@ -42,13 +42,39 @@ from typing import NoReturn
 from smartops.config import PROJECT_ROOT
 
 # The one place the model is named. Changing it is a team decision (spec section 6).
+PROVIDER = "anthropic"
 LLM_MODEL = "claude-opus-5-5"
 EFFORT = "low"
 MAX_TOKENS = 2000  # thinking tokens count toward this too; ample for 3-5 sentences
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 DEFAULT_LOG_PATH = PROJECT_ROOT / "llm" / "calls.jsonl"
+DEFAULT_DOTENV_PATH = PROJECT_ROOT / ".env"
 MODE_ENV_VAR = "SMARTOPS_LLM_MODE"
+
+
+def _load_dotenv(path: Path | None = None) -> None:
+    """Read `.env` lines of the form KEY=VALUE into os.environ (never overwrite).
+
+    Tiny on purpose: no python-dotenv dependency, no interpolation, no multi-line values.
+    `.env` is in `.gitignore`, so a filled-in copy stays on the user's machine. The default
+    path is looked up at call time, so tests can monkeypatch DEFAULT_DOTENV_PATH.
+    """
+    path = path if path is not None else DEFAULT_DOTENV_PATH
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name = name.strip()
+        # Strip optional surrounding quotes so KEY="value" works too.
+        value = value.strip().strip('"').strip("'")
+        if name and name not in os.environ:
+            os.environ[name] = value
+
+
 MODES = ("replay", "live")
 
 
@@ -93,7 +119,16 @@ def request_key(system: str, user: str, model: str = LLM_MODEL, effort: str = EF
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _raw(response) -> dict | None:
+    """The SDK response as a plain dict (SDK models have .to_dict()); None for test fakes."""
+    to_dict = getattr(response, "to_dict", None)
+    return to_dict() if callable(to_dict) else None
+
+
 def mode_from_env() -> str:
+    # Read `.env` once before looking the mode up, so a teammate who filled in `.env` sees it
+    # without having to `source` anything first. os.environ always wins over `.env`.
+    _load_dotenv()
     mode = os.environ.get(MODE_ENV_VAR, "replay").strip().lower()
     if mode not in MODES:
         raise ValueError(f"{MODE_ENV_VAR} must be one of {MODES}, got {mode!r}")
@@ -179,7 +214,15 @@ class LLMClient:
 
         if self._sdk is None:
             self._sdk = anthropic.Anthropic()  # credentials from env/profile, never hard-coded
-        base = {"key": key, "model": LLM_MODEL, "system": system, "user": user}
+        # The course requires every logged call to record the prompt, the PROVIDER, the exact
+        # model version, the date and the raw response, so a reported number can be traced.
+        base = {
+            "key": key,
+            "provider": PROVIDER,
+            "model": LLM_MODEL,
+            "system": system,
+            "user": user,
+        }
         try:
             response = self._sdk.beta.messages.create(
                 model=LLM_MODEL,
@@ -214,6 +257,9 @@ class LLMClient:
             "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
             "request_id": getattr(response, "_request_id", None),
             "timestamp": datetime.now(UTC).isoformat(),
+            # The full API response as returned (all content blocks, stop details, usage), so
+            # the log holds the raw response, not only the text we extracted from it.
+            "raw_response": _raw(response),
         }
         self._append(entry)
         return LLMResponse(

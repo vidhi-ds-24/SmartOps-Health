@@ -190,6 +190,10 @@ def _llm_eval(args: argparse.Namespace) -> None:
 
         print(json.dumps(evaluate.prepare(FactsBuilder.load(), force=args.force), indent=2))
         return
+    if args.human_summary:
+        # Step 7d: tally the human scores filled into llm/eval/results.csv. No LLM calls.
+        print(evaluate.format_summary(evaluate.human_summary()))
+        return
     from smartops.llm.client import LLMClient
 
     summary = evaluate.run_eval(
@@ -270,6 +274,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="run although labels.csv is incomplete (dry run by a non-labeller only)",
     )
     p.add_argument("--force", action="store_true", help="re-select cases / replace scored results")
+    p.add_argument(
+        "--human-summary",
+        action="store_true",
+        help="tally the Step 7d human scores in llm/eval/results.csv (no LLM calls)",
+    )
     p.set_defaults(func=_llm_eval)
     return parser
 

@@ -14,6 +14,62 @@ reads). Written 2026-11-15. Due with the final submission, **Tue 2026-11-17 nigh
 You (Suhani) review, run and commit each step yourself, and must be able to explain every line
 in Q&A (course GenAI policy). Ask for heavy comments.
 
+## Status 2026-11-16 and how to finish
+
+**Done (branch `llm-interface`):**
+
+- Steps 1–6: all code and 119 LLM tests, by Suhani (2 more added on review). Full suite: 182
+  passed.
+- Added on review:
+    - `anthropic` dependency;
+    - `provider` and `raw_response` in every log line (the course zip rule asks for prompt,
+      provider, exact model version, date and raw response);
+    - a `--human-summary` tally for Step 7d.
+- **Step 7a:** 30 cases selected, covering all 18 strata. Facts are frozen in
+  `llm/eval/facts.jsonl`; a blank `llm/eval/labels.csv` is ready.
+
+**Left, in this order** (the order matters: labels before outputs):
+
+1. **Step 7b, hand labels (2 people, about 45 min).** Open
+   [`llm/eval/labelling_sheet.md`](../llm/eval/labelling_sheet.md). It shows facts only, never an
+   explanation. Fill `expected_direction`, `main_driver`, `plan_vs_last_week` and `labeler` in
+   `llm/eval/labels.csv` for C01–C30. Commit the labels **before** step 2.
+2. **Step 7c, the live run (once, by whoever holds the API key, about 10 minutes, roughly
+   $1–3).**
+    1. Create a key at console.anthropic.com: add a payment method or credits under Billing,
+       then API Keys → Create Key.
+    2. **Either** copy `.env.example` to `.env` and paste the key into
+       `ANTHROPIC_API_KEY=` there. `.env` is in `.gitignore`, so it stays local. Then run:
+
+       ```bash
+       uv run smartops llm-eval
+       ```
+
+       **Or** export the key in the terminal (for one session, never in a file):
+
+       ```bash
+       export ANTHROPIC_API_KEY="paste-key-here"
+       SMARTOPS_LLM_MODE=live uv run smartops llm-eval
+       unset ANTHROPIC_API_KEY
+       ```
+
+    3. Run it **once**. A second live run appends duplicate calls and costs money again.
+3. **Check the key-free replay** (what graders do): `uv run smartops llm-eval`. It must print the
+   same summary with no key set. Then commit `llm/calls.jsonl` and `llm/eval/results.csv`.
+4. **Step 7d, human scoring (2 people).** In `llm/eval/results.csv`, fill for each case:
+    - `direction_confirmed`, `driver_correct`, `unsupported_claim` with y/n;
+    - `clarity_llm` and `clarity_template` from 1 to 3. Rate the two explanations side by side;
+      ideally one person hides which column is which.
+
+   Then `uv run smartops llm-eval --human-summary` prints the totals.
+5. **Step 8:** a README section with the summary table, the deletion-test paragraph and one
+   example explanation, plus one slide.
+
+**If nobody can get an API key before the slides deadline:** the evaluation still runs from the
+template (`--allow-unlabelled` dry run). But the LLM component can't be claimed as evaluated, so
+present it as built-and-tested with the live evaluation pending, and say so plainly. The course
+gives no credit for an LLM's presence alone, and full marks are possible without one.
+
 ---
 
 ## 1. What we are building and why

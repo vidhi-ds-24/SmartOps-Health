@@ -417,6 +417,37 @@ def summarize(rows: list[dict], labelled: bool = True) -> dict:
     }
 
 
+def human_summary(eval_dir: Path = EVAL_DIR) -> dict:
+    """Tally the Step 7d human scores in results.csv: the numbers for the README and slide.
+
+    Yes/no columns count "y"/"yes"; clarity columns (1-3) are averaged. Cases with a blank
+    score are counted as "missing" rather than silently dropped, so an incomplete scoring
+    pass is visible. clarity_llm vs clarity_template is the deletion-test comparison: what a
+    reader gains from the LLM over the deterministic template on the same 30 cases.
+    """
+    rows = _read_csv(Path(eval_dir) / "results.csv")
+
+    def yes(column: str) -> tuple[int, int]:
+        values = [(row.get(column) or "").strip().lower() for row in rows]
+        return sum(v in {"y", "yes", "1", "true"} for v in values), sum(not v for v in values)
+
+    def mean(column: str) -> tuple[float | None, int]:
+        values = [(row.get(column) or "").strip() for row in rows]
+        numbers = [float(v) for v in values if v]
+        return (round(sum(numbers) / len(numbers), 2) if numbers else None), values.count("")
+
+    summary = {"cases": len(rows)}
+    for column in ("direction_confirmed", "driver_correct", "unsupported_claim"):
+        count, missing = yes(column)
+        summary[f"{column}_yes"] = count
+        summary[f"{column}_missing"] = missing
+    for column in ("clarity_llm", "clarity_template"):
+        average, missing = mean(column)
+        summary[f"{column}_mean"] = average
+        summary[f"{column}_missing"] = missing
+    return summary
+
+
 def format_summary(summary: dict) -> str:
     width = max(map(len, summary))
     return "\n".join(f"{key:<{width}}  {value}" for key, value in summary.items())

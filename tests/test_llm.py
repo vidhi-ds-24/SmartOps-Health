@@ -10,6 +10,7 @@ failure points at facts.py, not at the data.
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 import types
@@ -643,6 +644,20 @@ def test_live_call_sends_the_spec_request_and_logs_it(tmp_path, fake_anthropic):
     assert entry["usage"] == {"input_tokens": 321, "output_tokens": 45}
     assert entry["request_id"] == "req_test"
     assert "api_key" not in json.dumps(entry).lower()
+    # Course zip rule: each logged call records the provider and the raw response as well.
+    assert entry["provider"] == "anthropic"
+    assert "raw_response" in entry  # None for this test fake; the SDK's full dict when live
+
+
+def test_raw_response_uses_the_sdk_dict_when_available():
+    from smartops.llm.client import _raw
+
+    class WithDict:
+        def to_dict(self):
+            return {"id": "msg_1", "content": []}
+
+    assert _raw(WithDict()) == {"id": "msg_1", "content": []}
+    assert _raw(object()) is None
 
 
 def test_live_logs_every_call_and_replay_reads_them_back(tmp_path, fake_anthropic):
@@ -1074,3 +1089,59 @@ def test_label_problems_flags_blank_and_invalid_values():
 )
 def test_detect_direction(text, direction):
     assert evaluate.detect_direction(text) == direction
+
+
+def test_human_summary_counts_yes_and_averages_clarity(tmp_path):
+    # Step 7d tally: yes/no columns counted, clarity averaged, blanks reported as missing.
+    import csv
+
+    from smartops.llm.evaluate import RESULT_COLUMNS, human_summary
+
+    rows = [
+        {
+            "direction_confirmed": "y",
+            "driver_correct": "y",
+            "unsupported_claim": "n",
+            "clarity_llm": "3",
+            "clarity_template": "2",
+        },
+        {
+            "direction_confirmed": "n",
+            "driver_correct": "",
+            "unsupported_claim": "n",
+            "clarity_llm": "2",
+            "clarity_template": "2",
+        },
+    ]
+    with (tmp_path / "results.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=RESULT_COLUMNS)
+        writer.writeheader()
+        writer.writerows({column: row.get(column, "") for column in RESULT_COLUMNS} for row in rows)
+    summary = human_summary(tmp_path)
+    assert summary["direction_confirmed_yes"] == 1
+    assert summary["driver_correct_missing"] == 1
+    assert summary["unsupported_claim_yes"] == 0
+    assert summary["clarity_llm_mean"] == 2.5
+    assert summary["clarity_template_mean"] == 2.0
+
+
+def test_dotenv_loader_reads_env_file(tmp_path, monkeypatch):
+    # The loader must pick up KEY=VALUE lines (with optional quotes and comments) without
+    # overwriting an existing env var — same behaviour as python-dotenv's defaults.
+    from smartops.llm.client import _load_dotenv
+
+    env = tmp_path / ".env"
+    env.write_text(
+        "# a comment\n"
+        'ANTHROPIC_API_KEY="sk-ant-from-file"\n'
+        "SMARTOPS_LLM_MODE=live\n"
+        "ALREADY_SET=from_file\n"
+    )
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("SMARTOPS_LLM_MODE", raising=False)
+    monkeypatch.setenv("ALREADY_SET", "from_environment")
+    _load_dotenv(env)
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-from-file"
+    assert os.environ["SMARTOPS_LLM_MODE"] == "live"
+    # Existing env var wins; `.env` never overwrites a value the shell already set.
+    assert os.environ["ALREADY_SET"] == "from_environment"
