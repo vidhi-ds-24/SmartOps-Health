@@ -234,7 +234,7 @@ def reliability_chart(calibration: pd.DataFrame, out_path: Path, period_label: s
     axes[0][0].set_ylim(bottom=lowest - 0.5)
     axes[0][0].set_ylabel("Observed minus intended coverage (points)", fontsize=9, color=INK_2)
     fig.suptitle(
-        "Calibration removes the MLP's small mid-range shortfall",
+        "After calibration, every staffing level holds within about 1 point of its promise",
         x=0.01,
         y=0.98,
         ha="left",
@@ -243,24 +243,25 @@ def reliability_chart(calibration: pd.DataFrame, out_path: Path, period_label: s
     )
     fig.text(
         0.01,
-        0.885,
-        f"0 = each level holds exactly as often as promised; below 0 = runs short. "
-        f"Labels: worst level in the staffing range. {period_label}.",
+        0.925,
+        f"0 = each level holds exactly as often as promised; below 0 = runs short, above 0 = "
+        f"over-staffs.\nLabels: worst level in the staffing range. {period_label}.",
         ha="left",
+        va="top",
         fontsize=9,
         color=INK_2,
     )
     fig.legend(
         [plt.Line2D([], [], color=c, linewidth=2, marker="o") for c, _ in VERSIONS.values()],
         [label for _, label in VERSIONS.values()],
-        loc="upper right",
-        bbox_to_anchor=(0.99, 0.93),
+        loc="upper left",
+        bbox_to_anchor=(0.005, 0.845),  # under the two-line subtitle, never on top of it
         ncol=2,
         frameon=False,
         fontsize=9,
         labelcolor=INK,
     )
-    fig.tight_layout(rect=(0, 0, 1, 0.85))
+    fig.tight_layout(rect=(0, 0, 1, 0.78))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=200, facecolor=SURFACE)
     plt.close(fig)

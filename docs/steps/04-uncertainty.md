@@ -133,3 +133,44 @@ disclosure line.
     worse, although LightGBM improved slightly.
   - **C, skipped:** COVID/flu inputs would make the model more COVID-dependent.
 - **Next:** commit part 5, freeze everything, run `final-test` once, then `staffing --test`.
+
+## FINAL TEST RESULTS (single run, 2026-11-15 19:10, code `fbb4a5f`)
+
+Test period 2023-07-02 to 2024-04-21: 165,195 rows from training hospitals and 41,844 from
+unseen hospitals. No refit on train plus validation. The refit inside `final-test` reproduced
+the validation MAEs exactly (4.381 / 4.409).
+
+| Model | MAE, training hospitals | Skill | Wins | MAE, unseen hospitals | Skill | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Persistence | 4.859 | — | — | 4.734 | — | — |
+| Momentum | 4.747 | 2.3% | 74% | 4.629 | 2.2% | 74% |
+| Linear | 4.668 | 3.9% | 66% | 4.548 | 3.9% | 67% |
+| **LightGBM** | **4.398** | **9.5%** | 82% | **4.296** | **9.3%** | 82% |
+| Quantile MLP (20 levels) | 4.469 | 8.0% | 84% | 4.363 | 7.8% | 84% |
+
+MLP 80% interval coverage: 80.2% (training) and 80.1% (unseen).
+
+Staffing-cost saving vs persistence + square-root margin (training hospitals; unseen in
+brackets):
+
+| Scenario | LightGBM + margin | Calibrated MLP | MLP saving per average hospital per year |
+| --- | ---: | ---: | ---: |
+| 1 : 1 (50%) | **9.5% (9.3)** | 8.0% (7.9) | $32k |
+| Overtime 1.5 : 1 (60%) | 10.4% (10.1) | 10.3% (9.6), a tie | $51k |
+| **Agency 2.5 : 1 (71.4%)** | 11.5% (11.1) | **12.6% (11.5)** | **$79k ($71k)** |
+| Travel 3 : 1 (75%) | 11.9% (11.4) | **13.3% (12.0)** | — |
+| Safety 9 : 1 (90%) | 13.3% (12.4) | **17.2% (15.4)** | $181k ($159k) |
+
+- **Calibration on test:** the calibrated MLP is within +1.3 points at every level in the
+  50–95% range. It slightly over-covers mid-range on test (conservative); the raw MLP was
+  1.9 points short.
+- **Robustness:** the persistence size-band baseline is 0–1.9 points worse than the
+  square-root one, so the square-root baseline remains the strongest simple rule.
+- **Test matches or exceeds validation everywhere** (LightGBM skill 9.5% vs 7.7%; MLP agency
+  saving 12.6% vs 11.3%), including the winter 2023–24 season.
+- **Outputs:**
+  - `data/processed/ladder_test_metrics.json`, `ladder_test_predictions.parquet`,
+    `final_test/`;
+  - `data/processed/staffing/test/{staffing_costs,calibration}.csv` and its `.png` charts.
+- **After the test run, only presentation changed:** the calibration chart's title is now
+  neutral, and its subtitle and legend layout were fixed.
