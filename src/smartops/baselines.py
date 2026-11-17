@@ -1,12 +1,13 @@
-"""The two trivial baselines from the proposal, scored as MAE in beds.
+"""Simple one-week baselines, scored as MAE in beds.
 
     persistence     y_hat = beds_lag1    ("next week looks like this week")
     seasonal naive  y_hat = beds_lag52   ("next week looks like the same week last year")
+    monthly mean    y_hat = mean(beds_lag1, ..., beds_lag4) (validation only)
 
-Both are scored on the same rows (target and both lags known), so their numbers compare
-directly. Persistence is also scored on every row where it can predict, because that is the
-number a model has to beat. These are point forecasts; quantile metrics (pinball loss,
-coverage) come with the models.
+Persistence and seasonal naive are scored on the same rows (target and both lags known).
+Persistence is also scored on every row where it can predict, because that is the
+number a model has to beat. The monthly mean has its own common validation rows with persistence.
+These are point forecasts; quantile metrics (pinball loss, coverage) come with the models.
 """
 
 from __future__ import annotations
@@ -55,18 +56,37 @@ def score_baselines(features_path: Path, out_path: Path) -> dict:
                     "seasonal_naive_mae": _r(mae_sc),
                 },
             }
+            # Quote only validation for the monthly baseline; the frozen ladder test
+            # is not reopened for this post-test addition.
+            if period == "val":
+                n_m, mae_m, mae_pm = con.execute(
+                    f"""SELECT count(*),
+                               avg(abs(y - (beds_lag1 + beds_lag2 + beds_lag3 + beds_lag4) / 4.0)),
+                               avg(abs(y - beds_lag1))
+                        FROM '{features_path}'
+                        WHERE {where} AND isfinite(y) AND isfinite(beds_lag1)
+                            AND isfinite(beds_lag2) AND isfinite(beds_lag3)
+                            AND isfinite(beds_lag4)"""
+                ).fetchone()
+                results[f"{period}/{split}_hospitals"]["monthly_rows"] = {
+                    "n": int(n_m),
+                    "monthly_mae": _r(mae_m),
+                    "persistence_mae": _r(mae_pm),
+                }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, indent=2) + "\n")
 
     print(
         f"{'period/hospitals':<24}{'n':>9}{'persist':>10}{'n common':>10}"
-        f"{'persist':>10}{'seasonal':>10}   (MAE, beds)"
+        f"{'persist':>10}{'seasonal':>10}{'monthly':>10}   (MAE, beds)"
     )
     for key, r in results.items():
         a, c = r["persistence_all_rows"], r["common_rows"]
+        monthly = r.get("monthly_rows")
         print(
             f"{key:<24}{a['n']:>9,}{_f(a['mae'])}{c['n']:>10,}"
             f"{_f(c['persistence_mae'])}{_f(c['seasonal_naive_mae'])}"
+            f"{_f(monthly['monthly_mae'] if monthly else None)}"
         )
     print(f"wrote {out_path}")
     return results

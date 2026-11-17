@@ -251,10 +251,20 @@ hospitals; validation selects iterations and epochs.
 | Model | Val rows | Val MAE (beds) | Skill vs. persistence | Unseen-hospital skill |
 |---|---:|---:|---:|---:|
 | Persistence | 100,151 | 4.748 | 0.0% | 0.0% |
+| Monthly baseline (last 4 weeks' average) | 99,187 | 4.922 | -3.0% | -1.8% |
 | Momentum | 100,151 | 4.632 | 2.4% | 2.5% |
 | Linear | 100,151 | 4.555 | 4.1% | 4.4% |
 | LightGBM check | 100,151 | 4.381 | 7.7% | 8.0% |
 | Quantile MLP median | 100,151 | 4.409 | 7.2% | 7.4% |
+
+The monthly baseline has no fitted parameters and needs four finite prior weeks. Its
+skill uses persistence MAE **4.779 on the same 99,187 validation rows**; on 25,050
+unseen-hospital validation rows, monthly MAE is **4.790** against persistence **4.706**.
+The current baseline command scores monthly on validation only. An earlier run scored
+this baseline on test before the validation-only spec was supplied; no ladder model was
+retrained or retested. We do not use or report that test score in the comparison. Run
+`uv run smartops baselines` to reproduce the validation result in
+`data/processed/baselines.json`.
 
 The MLP's 80% interval covers 80.4% of training-hospital validation targets and 80.4% for
 held-out hospitals, within the proposed 77–83% band. Extending the MLP from 3 to 20
