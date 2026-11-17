@@ -1,6 +1,6 @@
 """LLM explanation interface: explain one staffing recommendation in plain English.
 
-AI-assisted: drafted with Claude Code, reviewed by Suhani Ingle.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
 
 Design rule: code computes, the LLM only explains. `facts.py` turns the frozen model's saved
 validation forecasts and the existing staffing functions into a small dict of rounded numbers
