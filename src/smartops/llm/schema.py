@@ -1,6 +1,7 @@
 """The fixed list of keys an LLM prompt may contain.
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 Kept in its own tiny module (no pandas import) so explain.py can check a facts dict before it
 goes into a prompt without loading the data stack. facts.py builds exactly these keys.

@@ -1,6 +1,7 @@
 """Step 1 of the LLM interface: build the verified "facts" for one hospital-week.
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 What this file does
 -------------------

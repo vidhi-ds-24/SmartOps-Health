@@ -1,6 +1,7 @@
 """Step 7 of the LLM interface: the 30-case evaluation (spec section 4, Step 7).
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 Two stages, matching the order the spec requires
 ------------------------------------------------

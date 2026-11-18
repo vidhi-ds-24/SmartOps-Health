@@ -1,6 +1,7 @@
 """Step 5 of the LLM interface: ask the LLM, check its numbers, retry once, else use the template.
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 The flow (spec section 4, Step 5)
 ---------------------------------

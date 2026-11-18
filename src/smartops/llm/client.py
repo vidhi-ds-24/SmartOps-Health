@@ -1,6 +1,7 @@
 """Step 4 of the LLM interface: the Claude call, with a replay log so graders need no API key.
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 Two modes, chosen by the environment variable SMARTOPS_LLM_MODE
 ---------------------------------------------------------------

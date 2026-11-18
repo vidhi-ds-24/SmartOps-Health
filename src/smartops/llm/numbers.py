@@ -1,6 +1,7 @@
 """Step 3 of the LLM interface: reject any explanation that contains a number not in the facts.
 
-Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 Why this exists
 ---------------

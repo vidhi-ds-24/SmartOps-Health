@@ -1,6 +1,7 @@
 """Step 2 of the LLM interface: a deterministic explanation, written by code, no LLM.
 
-AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code). Original work for SmartOps-Health.
+AI-assisted: Drafted and reviewed by Suhani Ingle and Claude (Claude Code).
+Original work for SmartOps-Health.
 
 Why a template exists (two jobs)
 --------------------------------
