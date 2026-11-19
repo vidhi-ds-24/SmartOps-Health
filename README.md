@@ -251,10 +251,20 @@ hospitals; validation selects iterations and epochs.
 | Model | Val rows | Val MAE (beds) | Skill vs. persistence | Unseen-hospital skill |
 |---|---:|---:|---:|---:|
 | Persistence | 100,151 | 4.748 | 0.0% | 0.0% |
+| Monthly baseline (last 4 weeks' average) | 99,187 | 4.922 | -3.0% | -1.8% |
 | Momentum | 100,151 | 4.632 | 2.4% | 2.5% |
 | Linear | 100,151 | 4.555 | 4.1% | 4.4% |
 | LightGBM check | 100,151 | 4.381 | 7.7% | 8.0% |
 | Quantile MLP median | 100,151 | 4.409 | 7.2% | 7.4% |
+
+The monthly baseline has no fitted parameters and needs four finite prior weeks. Its
+skill uses persistence MAE **4.779 on the same 99,187 validation rows**; on 25,050
+unseen-hospital validation rows, monthly MAE is **4.790** against persistence **4.706**.
+The current baseline command scores monthly on validation only. An earlier run scored
+this baseline on test before the validation-only spec was supplied; no ladder model was
+retrained or retested. We do not use or report that test score in the comparison. Run
+`uv run smartops baselines` to reproduce the validation result in
+`data/processed/baselines.json`.
 
 The MLP's 80% interval covers 80.4% of training-hospital validation targets and 80.4% for
 held-out hospitals, within the proposed 77–83% band. Extending the MLP from 3 to 20
@@ -634,6 +644,74 @@ This is local tracking; an online tracking service has not been configured.
 | [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
 | [docs/plan-to-submission.md](docs/plan-to-submission.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
 | [docs/llm-interface-spec.md](docs/llm-interface-spec.md) | Build spec for the LLM explanation interface (facts, number check, replay log, 30-case evaluation) |
+
+## LLM explanation interface
+
+**The job.** A coordinator sees "staff for 514 beds next week" and asks *why*. The interface
+turns the facts behind that one recommendation into 3–5 plain sentences a non-technical reader
+can act on. It is the project's **downstream extension** in the course's "LLM as an interface"
+pattern.
+
+**The design, in one line: code computes, the LLM only explains.**
+
+1. `facts.py` builds a flat `dict` of the numbers behind one recommendation (last-week beds, the
+   20 MLP quantile levels, the staffing plan at the chosen cost ratio, the simple-rule plan, the
+   recent trend). This is deterministic and uses no LLM.
+2. `explain.py` sends the facts to Claude and asks for 3–5 sentences, with a system prompt that
+   forbids inventing numbers.
+3. `numbers.py` extracts every number from the reply and rejects any that is not in the facts.
+4. If the check fails, one retry with the offending numbers quoted back; if it still fails, the
+   deterministic `template.py` explanation is used as a fallback, and the case is labelled
+   `template_fallback` in the results.
+
+**Replay without an API key.** Every live call is logged to `llm/calls.jsonl` with its prompt,
+provider, model, raw response, usage, timestamp and a SHA-256 request key. The default mode is
+**replay**: a grader runs `uv run smartops llm-eval` with no key, and the answers come from the
+log. The team used Claude Opus 5.5 (Anthropic) for the one live run.
+
+```bash
+uv run smartops llm-eval            # replay the 30 cases (no key needed)
+uv run smartops explain --hospital 040114 --week 2023-05-21 --ratio 2.5
+```
+
+**Evaluation on 30 hand-labelled cases.** Cases are picked deterministically (seed 42),
+stratified by hospital size × forecast direction × recent trend, so every stratum has at least
+one case. Each case's facts are frozen in `llm/eval/facts.jsonl` before anyone sees an LLM
+output. Two labellers (Suhani plus one teammate) wrote the expected direction, main driver and
+plan-vs-last-week **before** the live run, working from `llm/eval/labelling_sheet.md`, which
+shows facts only.
+
+Scoring:
+
+- **Automatic:** every explanation must pass the number check (both first try and final); the
+  forecast direction detected in the text must match the label.
+- **Human (Step 7d):** two reviewers score `direction_confirmed`, `driver_correct`,
+  `unsupported_claim` (y/n), and rate clarity 1–3 for **both** the LLM and template text, side
+  by side with the source hidden. `uv run smartops llm-eval --human-summary` tallies the result.
+
+**Deletion test.** The deterministic template explanation is kept and rated alongside the LLM
+one. If the template is just as clear, the LLM adds no value and we say so. If the LLM reads
+better (shorter sentences, a clear driver in words rather than a template slot), it passes the
+course's deletion test and we say what specifically is gained.
+
+**Example output** (one case, replayed from `llm/calls.jsonl`):
+
+```
+Hospital 040114, target week 2023-05-21, cost ratio 2.5x.
+Last week this hospital had 506.9 occupied beds, and the recent trend is stable. The forecast
+for next week is 508.4 beds, with an 80% range of 499.9 to 518.0 beds. Because running short
+costs 2.5x as much as an idle bed, the plan is 514.0 beds (about 102.8 nurses on duty), above
+the forecast and aimed at covering demand 71.4% of weeks. That is 0.6 beds fewer than the
+simple rule of last week's census plus a square-root safety margin.
+```
+
+**Scope and refusals.** The interface only explains recommendations the code has already
+produced on validation rows. It does **not** take questions outside that scope (what-if
+scenarios, clinical advice, hospitals or weeks not in `llm/eval/facts.jsonl`), and does not
+touch test predictions. Spec: [docs/llm-interface-spec.md](docs/llm-interface-spec.md).
+
+Headline numbers, the deletion-test paragraph and the full results table are added to this
+section once the live run and human scoring are done.
 
 ## Credits and AI assistance
 

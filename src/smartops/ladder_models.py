@@ -2,6 +2,8 @@
 
 All fitting and model selection use training and validation periods only. Test
 rows are opened only by the explicit final-test path, after model selection.
+The four-week monthly mean is a validation-only baseline in baselines.py;
+it has no fitted parameters and is not part of this model ladder.
 """
 
 from __future__ import annotations
@@ -378,6 +380,8 @@ def _run_ladder_models(
         }
     )
     # Stage 1: the one-parameter momentum rule and a linear change model.
+    # Momentum predicts next week's change from the most recent change; a
+    # negative fitted phi means recent movement tends to reverse slightly.
     mlflow.set_tag("active_stage", "momentum")
     with experiment_run("momentum-fit", params={}):
         model_run_ids["momentum"] = mlflow.active_run().info.run_id

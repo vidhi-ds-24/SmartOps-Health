@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Vidhi Kothari" }]
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.9.0",
     "duckdb>=2.0.0",
     "httpx>=0.28.1",
     "lightgbm>=4.7.0",
