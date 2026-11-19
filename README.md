@@ -49,6 +49,79 @@ came from code review (a holiday-flag bug fix) and from validation (extending th
 quantile levels, conformal calibration). The final models were selected on validation only and
 scored on test once, on 2026-11-15, from commit `fbb4a5f`.
 
+## For graders: run it locally
+
+Tested on a fresh clone (macOS, Apple silicon) on 2026-11-16 and again on 2026-11-19: about 10 minutes end to end,
+no API key needed.
+
+**0. Prerequisites**
+
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 itself) and internet access for
+  the 481 MB source download.
+- **macOS only:** `brew install libomp` (LightGBM needs it; without it LightGBM fails with
+  `Library not loaded: @rpath/libomp.dylib`).
+
+**1. Install and rebuild the data** (about 5 minutes, mostly the download)
+
+```bash
+uv sync --locked
+uv run smartops data
+```
+
+The download is checked against the committed `data/raw/SHA256SUMS`. If healthdata.gov drops
+the connection (`peer closed connection`), run `uv run smartops data` again.
+Expected: `1,045,406 rows arrived` and `968,688 rows` in the feature table.
+
+**2. Fit the models and score validation** (about 1.5 minutes)
+
+```bash
+uv run smartops ladder
+uv run smartops staffing
+uv run smartops audit
+```
+
+Expected: validation MAE persistence 4.748, LightGBM 4.381, quantile MLP about 4.41;
+`"leakage_passed": true`.
+
+**3. Reproduce the final test numbers** (about 1.5 minutes)
+
+```bash
+uv run smartops final-test
+uv run smartops staffing --test
+```
+
+Expected: test MAE persistence 4.859, LightGBM 4.398 (9.5% better), MLP 4.469, matching
+[Final test results](#final-test-results). These commands refit on the frozen commit and only
+*reproduce* the recorded test run; they do not change any model choice.
+
+**4. Tests and lint** (under a minute)
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+**What can differ on your machine.** LightGBM, linear and momentum results match to three
+decimals. The PyTorch MLP can differ slightly between machines (in our clean run: 0.002 beds of
+validation MAE, 0.1–0.3 points of interval coverage and staffing saving). Results are written to
+`data/processed/` and MLflow runs to `data/processed/mlflow.db`
+(view with `uv run mlflow ui --backend-store-uri sqlite:///data/processed/mlflow.db`).
+
+**5. LLM explanation interface** (no API key needed; see
+[LLM explanation interface](#llm-explanation-interface))
+
+```bash
+uv run smartops llm-eval --human-summary   # tally the committed human scores
+uv run smartops explain --hospital 040114 --week 2023-05-21 --ratio 2.5   # one case, replayed
+```
+
+Expected: 30 cases, `direction_confirmed_yes 7`, `driver_correct_yes 8`,
+`unsupported_claim_yes 5`, clarity 2.07 (LLM) vs 2.27 (template). To replay all 30 LLM calls
+from `llm/calls.jsonl`, run `uv run smartops llm-eval --force`. **This rewrites
+`llm/eval/results.csv` and blanks the human scores**, so copy that file first and put it back
+afterwards (or `git checkout llm/eval/results.csv` in a clone).
+
 ## Data
 
 US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility*
@@ -511,11 +584,11 @@ Running only [ladder_models.py](src/smartops/ladder_models.py) is not an end-to-
 point: it defines model functions and has no script entry point. Use the `smartops` CLI
 from the project root.
 
-We have **not** verified a full delete-and-rebuild with a fresh dependency install
-and source download. The completed final evaluation
-used the existing data. The automated tests
-and matching independent scores validate those paths, but are not a guarantee that an
-external download or a new machine's installation will succeed.
+A full rebuild on a fresh clone, with a fresh dependency install and source download, was
+verified on 2026-11-16 (macOS, Apple silicon): every reported number reproduced, with the small
+MLP differences described in [For graders: run it locally](#for-graders-run-it-locally). The
+recorded final evaluation itself used the existing data. A new machine's installation or the
+external download can still fail; if the download drops, rerun `uv run smartops data`.
 
 After deleting generated files, run `data` and `ladder` before `audit`: the audit
 requires cleaned history, features and ladder validation predictions. `final-test`
@@ -572,7 +645,8 @@ uv run ruff format --check .
 ```
 
 At the final evaluation (commit `fbb4a5f`), all 60 automated tests passed, along with lint
-and formatting. The tests include:
+and formatting. The suite has grown since (it now also covers the LLM interface: 184 tests
+pass on `main`). The tests include:
 
 - saving and loading the full ladder with synthetic data, unseen states and missing numeric
   inputs, plus rejection of damaged bundles;
@@ -666,11 +740,13 @@ pattern.
 
 **Replay without an API key.** Every live call is logged to `llm/calls.jsonl` with its prompt,
 provider, model, raw response, usage, timestamp and a SHA-256 request key. The default mode is
-**replay**: a grader runs `uv run smartops llm-eval` with no key, and the answers come from the
-log. The team used Claude Opus 5.5 (Anthropic) for the one live run.
+**replay**: with no key, the answers come from the log. `uv run smartops llm-eval --human-summary`
+shows the committed scores; `uv run smartops llm-eval --force` replays all 30 calls but rewrites
+`llm/eval/results.csv` and blanks its human scores, so back that file up first. The team used Claude Opus 5.5 (Anthropic) for the one live run.
 
 ```bash
-uv run smartops llm-eval            # replay the 30 cases (no key needed)
+uv run smartops llm-eval --human-summary   # tally the committed scores (no key needed)
+uv run smartops llm-eval --force           # replay the 30 cases; overwrites results.csv human scores
 uv run smartops explain --hospital 040114 --week 2023-05-21 --ratio 2.5
 ```
 
@@ -710,8 +786,28 @@ produced on validation rows. It does **not** take questions outside that scope (
 scenarios, clinical advice, hospitals or weeks not in `llm/eval/facts.jsonl`), and does not
 touch test predictions. Spec: [docs/llm-interface-spec.md](docs/llm-interface-spec.md).
 
-Headline numbers, the deletion-test paragraph and the full results table are added to this
-section once the live run and human scoring are done.
+**Results** (30 cases, one live run with Claude Opus 5.5; scores in
+[llm/eval/results.csv](llm/eval/results.csv)):
+
+| Check | Result |
+|---|---:|
+| Number check passed, first try (no retry, no template fallback) | 30 / 30 |
+| Forecast direction confirmed by the human reviewer | 7 / 30 |
+| Main driver correct | 8 / 30 |
+| Unsupported claim flagged | 5 / 30 |
+| Clarity, LLM explanation (1–3) | 2.07 |
+| Clarity, deterministic template (1–3) | 2.27 |
+
+- **The guardrail works:** no explanation contained a number that was not in the facts, so the
+  number check never had to retry or fall back.
+- **The explanation quality does not:** the automatic direction detector found a clear
+  direction in only 4 of 30 texts, and reviewers confirmed the direction in 7 and the main
+  driver in 8. The LLM tends to restate the numbers rather than say plainly whether next week
+  is up, down or flat, and why.
+- **Deletion test: the LLM does not pass it on clarity.** The template was rated as clear in 24
+  cases and clearer in 6; the LLM was never rated clearer. On these 30 cases, the deterministic
+  template gives the coordinator the same information at least as clearly, with no API cost.
+  A next step would be a prompt that must open with the direction and the main driver.
 
 ## Credits and AI assistance
 
