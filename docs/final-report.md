@@ -15,35 +15,58 @@ books flexible staff (agency, per diem, overtime) before demand is known, usuall
 next week will look like this one. We ask two things. Can a probabilistic one-week-ahead
 forecast of occupied inpatient beds beat "same as last week" on weeks and hospitals it never
 saw? And can staffing to its uncertainty, at a level set by what each kind of mistake costs,
-lower total staffing cost?
+lower total staffing cost? **Answer:** the forecast is only modestly better (**9.5%** lower
+error), but its uncertainty is predictable, and staffing to it cuts staffing-mismatch cost by
+**12.6%** at agency-nurse prices.
 
 **Data.** US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility*
-(healthdata.gov `anag-cw7u`), public domain. The snapshot contains **1,045,406 weekly reports
-from 5,172 hospitals**, January 2020 through April 2024. The target is **all-cause** occupied
-inpatient beds (`inpatient_beds_used`); models use no COVID or flu counts. The test year
-(Jul 2023–Apr 2024) is mostly after the federal COVID emergency ended, so it covers ordinary
-operations with a normal respiratory season.
+(healthdata.gov `anag-cw7u`, public domain): **1,045,406 weekly reports from 5,172 hospitals**,
+2020 to April 2024, pinned by a committed SHA-256. Despite the name, the target is **all-cause**
+occupied inpatient beds (`inpatient_beds_used`), steady near 510,000 a week nationally; COVID-19
+was 28% of beds at the January 2022 peak and about 2% in the test period (Figure 1). Models use
+no COVID or flu counts. `uv run smartops data` downloads, verifies, ingests with DuckDB (a check
+that every CSV record became a row) and cleans to Parquet; every count below is written to
+`data/clean/counts.json`.
 
-**Cleaning.** HHS suppresses small weekly averages as `−999999` but still reports the weekly
-sum and days covered; dividing recovers **80,608** values. Only **5,278 (0.5%)** targets are
-truly unknown. The cleaner inserts **9,221** missing hospital-weeks so that `lag1` always
-refers to the calendar week before. The forecast table has **968,688 rows**; a 17-check leakage
-audit rebuilds every feature from the clean files, returning zero mismatches. Data is never
-committed; a SHA-256 manifest verifies the download.
+![Figure 1](figures/data_beds_weekly.png)
 
-**Splits.** Train 2020-08-02 → 2022-12-25; validation Jan–Jun 2023; test 2023-07-02 →
-2024-04-21. An orthogonal hospital split holds out **1,034 hospitals (20%)**, chosen by a hash
-of the identifier at seed 42. Held-out hospitals never contribute to fitting or early stopping;
-their own past observations remain available as forecast inputs. Both splits are chronological
-and deterministic.
+*Figure 1. Occupied beds summed over all hospitals, with the time split.*
+
+*Table 1. What arrived and what survived.*
+
+| Step (target = occupied inpatient beds) | Rows |
+|---|---:|
+| Reports arrived | 1,045,406 |
+| − weeks before 2020-08-02 (kept only as lag history) | −80,759 |
+| − target not reported | −4,636 |
+| − target suppressed and unrecoverable | −4,358 |
+| **= usable target: 880,770 measured + 74,883 recovered** | **955,653** |
+
+**Three cleaning decisions.**
+(1) *Recover, don't drop.* HHS hides small weekly averages as `−999999` but usually still
+publishes the weekly sum and days covered; sum ÷ days recovers **80,608 of 85,886** suppressed
+targets (no row off by more than 0.06), leaving only **5,278 (0.5%)** truly unknown. Measured and
+recovered values carry a status column and never share a column with the midpoint fill.
+(2) *Flag, never delete.* 4,475 over-capacity reports, 60,752 partial-week reports and 39,492
+later corrected by HHS are kept and flagged: an over-capacity week is real demand, exactly the
+week that strains staffing. (3) *A complete weekly grid.* 1,501 hospitals skip weeks, so we
+insert **9,221** empty hospital-weeks and the feature step refuses to run unless every lag step is
+exactly 7 days.
+
+**Splits.** One shared table of **968,688 forecast rows** read by every model. Time split on the
+target week: train 2020-08-02 → 2022-12-25; validation Jan–Jun 2023; test 2023-07-02 →
+2024-04-21 (mostly after the COVID emergency ended, with a normal respiratory season). An
+orthogonal hospital split holds out **1,034 hospitals (20%)** by a seeded hash; they never
+contribute to fitting or early stopping. A shuffled split would leak, because adjacent weeks of
+one hospital are nearly identical.
 
 ## 2. Method
 
 ### 2.1 Model ladder
 
 Five models of increasing flexibility, with target, split, inputs and scorer held fixed, so
-complexity is the only variable. The target is `change = y − beds_lag1` (predict a correction
-to a strong baseline) and the forecast is reconstructed as `max(0, beds_lag1 + change)`.
+complexity is the only variable. Each predicts `change = y − beds_lag1` and the forecast is
+`max(0, beds_lag1 + change)`.
 
 | # | Model | Role |
 |---|---|---|
@@ -51,47 +74,65 @@ to a strong baseline) and the forecast is reconstructed as `max(0, beds_lag1 + c
 | 2 | Momentum | One no-intercept coefficient on `lag1 − lag2` |
 | 3 | Linear | OLS on seven engineered features + one-hot state |
 | 4 | LightGBM | Boosted trees, quantile objective α = 0.5 (median) |
-| 5 | Quantile MLP | 64→32 ReLU net, state embedding, **20** monotone quantile outputs (p5…p95 in steps of 5, plus **71.4%** — the agency staffing level), trained with mean pinball loss |
+| 5 | Quantile MLP | 64→32 ReLU net, state embedding, **20** monotone quantile outputs (p5…p95 plus **71.4%**, the agency staffing level), mean pinball loss |
 
-The seven features are momentum, a four-week slope, an eight-week mean-reversion distance,
-occupancy rate, a holiday flag, a sine/cosine week encoding and state. All official fits use
-seed 42 and training weeks of training hospitals only; preprocessors (medians, scalers,
-encoders, embeddings) are learned on training rows and frozen before scoring.
+Features: momentum, four-week slope, eight-week mean-reversion distance, occupancy rate, holiday
+flag, sine/cosine week, state. Fits use seed 42 and training weeks of training hospitals only;
+preprocessors are learned on training rows and frozen before scoring. Persistence misses by
+4.75 beds on validation (hospitals average 106 occupied beds, median 35); seasonal naive misses
+by 12.40 and a four-week mean (added after TA feedback) by 4.92, so persistence is the bar.
 
 ### 2.2 Uncertainty and staffing
 
-We judge forecasts by the **decision**, not a proxy. Each week has two costs: a short bed
-costs `b` (agency fills the gap) and an idle bed costs `h` (regular nurse paid for empty bed).
-The newsvendor rule prescribes staffing to the forecast quantile `b/(b+h)`. We sweep
-cost ratios from 1 : 1 to 19 : 1 and report four sourced scenarios: overtime 1.5 : 1, agency
-2.5 : 1 (Ban & Rudin, 2019), travel 3 : 1, and a patient-safety stance 9 : 1.
+We judge forecasts by the **decision**. A short bed costs `b` (agency fills the gap), an idle
+bed costs `h`; the newsvendor rule staffs to the forecast quantile `b/(b+h)`. We sweep ratios
+1 : 1 to 19 : 1 and report four sourced scenarios: overtime 1.5 : 1, agency 2.5 : 1 (Ban & Rudin,
+2019), travel 3 : 1 and a patient-safety stance 9 : 1. The MLP's quantiles get a per-size-band
+**conformalized quantile-regression** correction (Romano et al., 2019) learned on validation.
+The comparator is persistence plus a **square-root safety margin** `k·√(lag1)` (Halfin & Whitt,
+1981), also fit on validation. Pass checks were fixed in advance: ≥3% lower error than
+persistence, a gain on unseen hospitals, a win at over half of hospitals, and 80% intervals
+covering 77–83% of weeks.
 
-The MLP's raw quantiles under-cover at middle levels. Each quantile gets a **conformalized
-quantile-regression** correction (Romano, Patterson & Candès, 2019) learned per hospital-size
-band on validation. The comparator baseline is persistence plus a **square-root safety margin**
-`k·√(lag1)` (Halfin & Whitt, 1981) — the strongest simple rule we tested, replacing an earlier
-percentage-of-beds margin that made the MLP look artificially good on large hospitals.
+### 2.3 How the data shaped the model, and how the plan changed
 
-### 2.3 LLM explanation interface
+- **The grid makes the lags true.** Momentum and slope are differences of lags; with skipped
+  weeks they would mix one- and two-week gaps. A 17-check leakage audit rebuilds every input from
+  the clean files: **0 mismatches on all 968,688 rows**.
+- **Recovery keeps small hospitals.** HHS hides only small values, so dropping suppressed targets
+  would have removed 8.2% of reports, all low-census weeks; recovery leaves 0.5% unknown.
+- **Count-like data shaped the decision.** Weekly swings grow with the square root of size, so
+  the square-root margin beat percentage, fixed-bed and size-band margins, and calibration had to
+  be done per size band.
 
-A coordinator sees "staff for 514 beds next week" and asks *why*. The interface produces 3–5
-plain sentences a non-technical reader can act on. Design principle: **code computes, the LLM
-only explains.** `facts.py` builds a flat dict of the numbers behind one recommendation; the
-LLM is sent the facts and asked for 3–5 sentences under a system prompt that forbids inventing
-numbers; `numbers.py` extracts every number from the reply and rejects any not in the facts;
-on failure, one retry with offending numbers quoted back; if still failing, a deterministic
-`template.py` explanation is used and labelled `template_fallback`. Every live call is logged
-to `llm/calls.jsonl` with prompt, provider, model, raw response, usage, timestamp and a
-SHA-256 request key. **Default mode is replay**, so graders need no API key. The live run used
-Claude Opus 5.5 (Anthropic).
+**Plan vs actual.** At the 11/11 check-in the professor and TA warned that one week ahead may not
+beat persistence and suggested the rate of change and a monthly horizon. We reframed the question
+as "when are weekly changes predictable?" and fixed pass checks in advance; the rate of change
+became the momentum rung (φ ≈ −0.15: a 10-bed rise predicts a 1.5-bed pullback); the monthly
+horizon was cut, for time, to the monthly-mean baseline. **Dead ends:** (1) the original staffing
+check, how often each plan ran short at p90, was a coin flip (10.3% vs 9.8%) that ignored the size
+of mistakes, so we built the cost evaluation; (2) a percentage-of-beds margin made the MLP look
+55% cheaper only because it over-staffed large hospitals, so we switched to the square-root rule;
+(3) log hospital size improved LightGBM by 0.2% but worsened the MLP by 0.5–0.7%; a keep-or-revert
+rule written before the retrain required both, so we reverted it.
+
+### 2.4 LLM explanation interface
+
+A coordinator sees "staff for 514 beds next week" and asks *why*. Design principle: **code
+computes, the LLM only explains.** `facts.py` builds the numbers behind one recommendation; the
+LLM writes 3–5 plain sentences under a prompt that forbids new numbers; `numbers.py` rejects any
+number not in the facts, with one retry and then a deterministic `template.py` fallback. Every
+live call (Claude Opus 5.5) is logged to `llm/calls.jsonl`; **replay is the default**, so graders
+need no API key.
 
 ## 3. Results
 
-**One final test run**, on 2026-11-15, from commit `fbb4a5f`, scored exactly once. Every
-official model and persistence use the same 165,195 training-hospital test rows and 41,844
-unseen-hospital test rows.
+**One final test run**, on 2026-11-15, from commit `fbb4a5f`, scored once on 165,195
+training-hospital and 41,844 unseen-hospital test rows.
 
-| Model | Train-hosp. test MAE | Skill | Unseen-hosp. test MAE | Skill |
+*Table 2. Test MAE (beds per hospital-week); skill = error reduction vs persistence.*
+
+| Model | Train-hosp. MAE | Skill | Unseen-hosp. MAE | Skill |
 |---|---:|---:|---:|---:|
 | Persistence | 4.859 | — | 4.734 | — |
 | Momentum | 4.747 | 2.3% | 4.629 | 2.2% |
@@ -99,12 +140,11 @@ unseen-hospital test rows.
 | **LightGBM** | **4.398** | **9.5%** | **4.296** | **9.3%** |
 | Quantile MLP (median) | 4.469 | 8.0% | 4.363 | 7.8% |
 
-**Uncertainty.** The MLP's 80% interval covers **80.2%** of training-hospital weeks and
-**80.1%** of unseen-hospital weeks; pinball losses p10 / p50 / p90 are 1.130 / 2.235 / 1.067.
-After calibration, every staffing level from 50% to 95% holds within **+1.3 points** of its
-promise, erring to the safe side (raw MLP was 1.9 points short at mid-levels).
+**Uncertainty.** The MLP's 80% interval covers **80.2%** of training-hospital and **80.1%** of
+unseen-hospital weeks. After calibration every staffing level from 50% to 95% holds within
+**+1.3 points** of its promise, erring to the safe side (raw MLP was 1.9 points short; Figure 3).
 
-**Staffing cost** (saving vs persistence + square-root margin):
+*Table 3. Test staffing-mismatch cost saved vs persistence + square-root margin.*
 
 | Cost scenario | Staff to | LightGBM + margin | **Calibrated MLP** | MLP, unseen hosp. |
 |---|---|---:|---:|---:|
@@ -114,89 +154,72 @@ promise, erring to the safe side (raw MLP was 1.9 points short at mid-levels).
 | 3 : 1 (travel) | 75% | 11.9% | 13.3% | 12.0% |
 | 9 : 1 (safety) | 90% | 13.3% | **17.2%** | 15.4% |
 
-**Headline.** At the agency ratio the calibrated MLP avoids about **$79k/year of
-staffing-mismatch cost per average hospital** (BLS May-2024 RN wage $47.32/hr, 1 nurse per 5
-patients; a cited proxy, not audited savings). The costlier a shortage, the more the MLP's
-uncertainty saves. Where overtime fills gaps (1.5 : 1), LightGBM + margin is as good as the
-MLP — point forecast is enough.
+At the agency ratio the calibrated MLP avoids about **$79k/year of staffing-mismatch cost per
+average hospital** (BLS May-2024 RN wage $47.32/hr, 1 nurse per 5 patients; a cited proxy, not
+audited savings). The costlier a shortage, the more the uncertainty saves (Figure 2); where
+overtime fills gaps (1.5 : 1) LightGBM + margin is as good, so a point forecast is enough.
 
-**LLM evaluation (30 hand-labelled cases, one live run, Claude Opus 5.5).** Cases picked
-deterministically at seed 42, stratified by size × forecast direction × trend. Facts frozen
-before any explanation was seen; two labellers wrote expected direction, main driver and
-plan-vs-last-week from facts only.
+| ![Figure 2](figures/test_cost_saving.png) | ![Figure 3](figures/test_calibration.png) |
+|---|---|
 
-| Check | Result |
-|---|---:|
-| Number check passed first try (no retry, no fallback) | **30 / 30** |
-| Direction confirmed by human reviewer | 7 / 30 |
-| Main driver correct | 8 / 30 |
-| Unsupported-claim flag raised | 5 / 30 |
-| Clarity, LLM explanation (1–3) | **2.07** |
-| Clarity, deterministic template (1–3) | **2.27** |
+*Figure 2 (left): test cost saving vs cost ratio. Figure 3 (right): calibration gap per MLP
+quantile, raw vs calibrated.*
 
-**Deletion test, honest result.** The template was rated as clear in 24 cases and clearer in 6;
-the LLM was never rated clearer. On these 30 cases the deterministic template gives the
-coordinator the same information at least as clearly, with no API cost. The guardrail (number
-check) worked perfectly; explanation quality did not. A next step is a prompt that must open
-with the direction and the main driver in words.
+**LLM evaluation (30 hand-labelled cases, one live run).** Cases were picked at seed 42,
+stratified by size × direction × trend; facts were frozen and two labellers wrote the expected
+direction and main driver before seeing any explanation. The number check passed first try in
+**30/30**; the reviewer confirmed the direction in 7/30 and the main driver in 8/30; 5/30 raised
+an unsupported-claim flag; mean clarity (1–3) was **2.07 for the LLM vs 2.27 for the template**.
+**Deletion test:** the template was rated as clear in 24 cases and clearer in 6, and the LLM was
+never clearer. The guardrail worked; explanation quality did not, so on these cases the template
+gives the coordinator the same information at no API cost. A next step is a prompt that must
+open with the direction and main driver in words.
 
 ## 4. Failure cases and limitations
 
-- **Surge weeks defeat every weekly plan.** In the biggest 5% of swings the MLP's 90% plan
-  holds 56% of the time (persistence + margin: 36%); better, but no weekly plan prevents a
-  surge shortage. Pair with an on-call or float pool.
-- **Very stable hospitals.** 42% of the calmest quarter do better with persistence; any
-  predicted change is error when the census doesn't move.
-- **Large hospitals before calibration.** Raw MLP 90% coverage was 85.3% at >400-bed
-  hospitals. Per-size-band conformal calibration fixes this to 89–91%; under-protection at the
-  largest hospitals is an *operational* fairness issue, not just statistical.
-- **Hospital-size feature reverted under a pre-set rule.** Adding log-size improved LightGBM
-  by 0.2% MAE but worsened the MLP by 0.5–0.7%. The rule set *before* the retrain required
-  both improvements; only one landed, so the feature was reverted even though half the result
-  looked good.
-- **Weekly averages hide daily peaks**, so real shortages are larger than ours. Dollar figures
-  are a conservative proxy on cited assumptions, not audited savings.
-- **Validation slightly optimistic**: models stopped training on the same validation weeks they
-  are scored on. The single test run (Jul 2023–Apr 2024, incl. winter) is the clean judge and
-  matches or beats validation on every headline number.
-- **Test-set disclosure.** The test period was scored once as a pipeline check and in one
-  official run of an earlier model version (MAE 4.414, now superseded). **No model, feature
-  or setting was chosen because of those test numbers.** Changes made since came from code
-  review (a holiday-flag bug fix) and validation (20-level MLP, conformal calibration). Final
-  selection used validation only; the result above is the single final-test run.
-- **LLM clarity failure (above)** is reported as a result, not hidden.
+- **Surge weeks defeat every weekly plan.** In the biggest 5% of swings the MLP's 90% plan holds
+  56% of the time (persistence + margin: 36%); hospitals still need an on-call or float pool.
+- **Very stable hospitals.** 42% of the calmest quarter do better with persistence; any predicted
+  change is error when the census doesn't move.
+- **Large hospitals before calibration.** Raw 90% coverage was 85.3% at >400-bed hospitals;
+  per-size-band calibration brings it to 89–91%. Under-protecting the largest hospitals is an
+  operational fairness issue, not just a statistical one.
+- **Weekly averages hide daily peaks**, so real shortages are larger than ours; dollar figures
+  are a conservative proxy.
+- **Test-set disclosure.** The test period was scored once as a pipeline check and once by an
+  earlier model version (MAE 4.414, superseded). No model, feature or setting was chosen from
+  those numbers; later changes came from code review (a holiday-flag fix) and validation.
+  Validation is slightly optimistic (early stopping used it); the single test run matches or
+  beats it on every headline number.
 
 ## 5. Systems and toolchains
 
-The project rebuilds from a clean clone with four commands and about 10 minutes end-to-end;
-the LLM part needs no API key. Environments are reproduced with **uv** (locked `uv.lock`,
-Python 3.12). Data is downloaded against a committed `data/raw/SHA256SUMS` and cleaned into
-Parquet with **DuckDB**. The feature table is a single Parquet read by every model, so the
-ladder's "fair comparison" is enforced at the file level.
+The project rebuilds from a clean clone with four commands in about 10 minutes; the LLM part
+needs no API key. **uv** reproduces the environment (locked `uv.lock`, Python 3.12). Data is
+downloaded against a committed `data/raw/SHA256SUMS` and cleaned into Parquet with **DuckDB**;
+data is never committed. The feature table is one Parquet file read by every model, so the
+ladder's fair comparison is enforced at the file level.
 
-Models: **scikit-learn** (linear pipeline), **LightGBM** (native model, saved as `lightgbm.txt`),
-**PyTorch** (quantile MLP, saved checkpoint + `manifest.json` with state-to-index map,
-hyperparameters, feature order and SHA-256s). **MLflow** tracks every fit under one parent run
-per ladder invocation, with child runs per model; score runs are linked to their fits.
-Failures produce actual `FAILED` runs, not silent pass. The evaluated bundle
-(`models/658490bf…`) is the only one in Git; `.gitignore` excludes every other run folder.
-
-The LLM interface uses the **Anthropic SDK** on Claude Opus 5.5. Live calls append to
-`llm/calls.jsonl`; replay (the default) reads from it by SHA-256 request key, so a grader
-reproduces every reported LLM number without a key. A `.env` loader keeps keys out of code,
-history and env vars.
+Models use **scikit-learn** (linear), **LightGBM** (saved as `lightgbm.txt`) and **PyTorch**
+(quantile MLP checkpoint plus a `manifest.json` with state-to-index map, hyperparameters, feature
+order and SHA-256s). **MLflow** tracks every fit under one parent run per ladder invocation with
+child runs per model, links score runs to their fits, and records failures as `FAILED` runs. The
+evaluated bundle (`models/658490bf…`) is the only one in Git. The LLM interface uses the
+**Anthropic SDK**; replay reads `llm/calls.jsonl` by SHA-256 request key, and a `.env` loader keeps
+keys out of code and history.
 
 **Quality gates.** **GitHub Actions** runs `uv sync --locked`, `ruff check`, `ruff format
---check` and `pytest` on every PR and push to main. The repo had **184 tests** passing at the
-PR into main. Lints and formatters block merges, and all test-period scoring is gated behind
-the single `final-test` command. Charts are written to `docs/figures/` and committed, so the
-written doc and the deck quote the same files the code just wrote.
+--check` and `pytest` (**184 tests**) on every PR and push to main; we merged only after it
+passed. All test-period scoring is gated behind the single `final-test` command. Charts are
+written to `docs/figures/` by code and committed, so this report and the deck quote the same
+files.
 
-## 6. Contributions
+## 6. Contributions (not counted toward the page limit)
 
-- **Jiyao Wang** — data pipeline and audit: download + SHA-256 verification, cleaner (suppressed-value
-  recovery, missing-week insertion, feature table), 17-check leakage audit, clean-machine
-  reproduction test, "For graders" README section, submission zip build, data slides.
+- **Jiyao Wang** — data pipeline and audit: download + SHA-256 verification, cleaner
+  (suppressed-value recovery, missing-week insertion, feature table), 17-check leakage audit,
+  clean-machine reproduction test, "For graders" README section, submission zip build, data
+  slides.
 - **Madhav Agrawal** — model ladder and evaluation: momentum, linear, LightGBM and the shared
   scorer; the monthly-mean validation-only baseline; ablation table; model-ladder slides;
   evaluation-risk disclosure.
@@ -211,16 +234,13 @@ written doc and the deck quote the same files the code just wrote.
 Every member reviewed, ran and committed the code they are credited with, and the team takes
 responsibility for all of the project's code, results and claims.
 
-## 7. AI assistance disclosure
+**AI assistance.** Generative AI (Claude Code; Anthropic Claude Opus models) was used as an
+engineering tool, as the course allows, for drafting code and tests, citation checking,
+documentation and chart code. Every modeling, data and reporting decision was made by the team.
+The LLM explanation interface (§2.4) is a project artifact, separate from coding-assistant use.
+Per-member AI use is listed in [CREDITS.md](../CREDITS.md).
 
-Generative AI (Claude Code; Anthropic Claude Opus models) was used as an engineering tool, as
-the course allows, for drafting code and tests, citation checking, documentation and chart
-code. **Every modeling, data and reporting decision was made by the team.** The LLM
-*explanation interface* (§2.3) is a project artifact, separate from coding-assistant use; its
-calls are all logged in `llm/calls.jsonl` and replayed by graders without a key. Per-member AI
-use is listed in [CREDITS.md](../CREDITS.md).
-
-## 8. References (short list; full version in `docs/sources-and-rationale.md` and `CREDITS.md`)
+## 7. References
 
 - Ban, G.-Y., & Rudin, C. (2019). The Big Data Newsvendor. *Operations Research* 67(1). — 2.5 : 1 agency ratio; 1 : 5 nurse : patient ratio.
 - Halfin, S., & Whitt, W. (1981). Heavy-Traffic Limits for Queues with Many Exponential Servers. *Operations Research* 29(3), 567–588. — square-root safety margin.
@@ -231,7 +251,4 @@ use is listed in [CREDITS.md](../CREDITS.md).
 - US Fair Labor Standards Act, 29 U.S.C. § 207. — 1.5× overtime rate.
 - US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility* (healthdata.gov `anag-cw7u`). — the data.
 
----
-
-*Repository:* <https://github.com/vidhi-ds-24/SmartOps-Health> · *Written for Jiyao's edit pass
-before the 11/23 11:59 pm submission.*
+Full sources in `docs/sources-and-rationale.md`. Repository: <https://github.com/vidhi-ds-24/SmartOps-Health>
