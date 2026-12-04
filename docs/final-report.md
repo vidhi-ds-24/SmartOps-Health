@@ -234,8 +234,7 @@ files.
 Every member reviewed, ran and committed the code they are credited with, and the team takes
 responsibility for all of the project's code, results and claims.
 
-**AI assistance.** Generative AI (Claude Code; Anthropic Claude Opus models) was used as an
-engineering tool, as the course allows, for drafting code and tests, citation checking,
+**AI assistance.** Generative AI (Claude Code with Anthropic Claude Opus models; OpenAI Codex) was used as an engineering tool, as the course allows, for drafting code and tests, citation checking,
 documentation and chart code. Every modeling, data and reporting decision was made by the team.
 The LLM explanation interface (§2.4) is a project artifact, separate from coding-assistant use.
 Per-member AI use is listed in [CREDITS.md](../CREDITS.md).
