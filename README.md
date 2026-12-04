@@ -779,8 +779,8 @@ This is local tracking; an online tracking service has not been configured.
 | [docs/qc-and-business-implications.md](docs/qc-and-business-implications.md) | Pre-test quality check, the reverted experiment, and what the results mean for hospitals |
 | [docs/figures/](docs/figures/) | Slide charts from the validation and test runs (staffing cost saving, calibration gap) |
 | [docs/final-report.md](docs/final-report.md) | **The graded written report**: question, data, method, results, limitations, systems and toolchains, contributions, references |
-| [docs/plan-to-submission.md](docs/plan-to-submission.md) | Plan to the 11/17 final submission: proposed team split, slides, LLM interface, zip |
 | [docs/llm-interface-spec.md](docs/llm-interface-spec.md) | Build spec for the LLM explanation interface (facts, number check, replay log, 30-case evaluation) |
+| [docs/monthly-baseline-spec.md](docs/monthly-baseline-spec.md) | Build spec for the monthly-mean baseline the TA asked for, and why it is scored on validation only |
 
 ## LLM explanation interface
 
