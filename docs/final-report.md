@@ -243,10 +243,13 @@ was built on its own branch and merged only after a teammate's review and a gree
 - **Madhav Agrawal** — model ladder and evaluation: momentum, linear, LightGBM and the shared
   scorer; the monthly-mean validation-only baseline; ablation table; model-ladder slides;
   evaluation-risk disclosure.
-- **Vidhi Kothari** — uncertainty, calibration and staffing cost: 20-level quantile MLP,
-  per-size-band conformal calibration, newsvendor cost evaluation and the square-root
-  comparator, cost and calibration charts, pre-test QC doc, citation check, uncertainty and
-  staffing slides, final report assembly.
+- **Vidhi Kothari** — project planning and scoping, and the uncertainty work. Scoped the
+  project against the course requirements, set the work split and schedule, and wrote the
+  written build specs the LLM interface and the monthly-mean baseline were implemented from,
+  plus the keep-or-revert rules applied before each experiment. Built the 20-level quantile
+  MLP, per-size-band conformal calibration, the newsvendor cost evaluation and the square-root
+  comparator, and the cost and calibration charts; ran the pre-test QC and the citation check;
+  assembled this report.
 - **Suhani Ingle** — LLM explanation interface: facts/explain/numbers/template modules, the
   30-case stratified evaluation design, labelling pass with Vidhi as second labeller, the
   single live run with replay logging, human scoring and deletion-test comparison, LLM slide.
