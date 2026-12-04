@@ -267,7 +267,7 @@ The LLM explanation interface (§2.4) is a project artifact, separate from this 
 | Jiyao Wang | Claude Code (Anthropic Claude Opus) | Data-pipeline code and tests; reproduction test; zip build. |
 | Madhav Agrawal | Codex (OpenAI) | Model-ladder and evaluation-harness code; monthly-mean baseline; audits. |
 | Vidhi Kothari | Claude Code (Anthropic Claude Opus) | Uncertainty and staffing code and tests; macOS deadlock diagnosis; citation checking. |
-| Suhani Ingle | Claude Code (Anthropic) and ChatGPT (OpenAI) | Drafting code and tests for the LLM interface, numerical verification, replay logging, debugging, and documentation. Suhani made every implementation decision and reviewed, ran, and committed the code. |
+| Suhani Ingle | Claude Code (Anthropic) | Drafting code and tests for the LLM interface, numerical verification, replay logging, debugging, and documentation. Suhani made every implementation decision and reviewed, ran, and committed the code. |
 
 ## 7. References
 
