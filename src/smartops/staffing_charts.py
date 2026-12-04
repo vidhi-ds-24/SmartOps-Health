@@ -46,8 +46,11 @@ GROUPS = {
     "unseen_hospitals": "Unseen hospitals",
 }
 
-# The four sourced cost scenarios (docs/sources-and-rationale.md), as short:idle ratios.
-SCENARIOS = {1.5: "Overtime", 2.5: "Agency", 3.0: "Travel", 9.0: "Safety"}
+# The three sourced cost scenarios (docs/sources-and-rationale.md), as short:idle ratios.
+# A "Travel" hairline at 3.0 was dropped on 2026-12-04: reported travel-nurse pay is about
+# 2-2.5x staff pay, which is the Agency scenario already, so 3.0 was never independently
+# sourced. It remains in the sweep as an ordinary grid point (the 75th percentile).
+SCENARIOS = {1.5: "Overtime", 2.5: "Agency", 9.0: "Safety"}
 
 
 def _style(ax) -> None:
@@ -69,7 +72,7 @@ def cost_saving_chart(costs: pd.DataFrame, out_path: Path, period_label: str) ->
     short:idle cost ratio on a log scale (1:1 to 19:1 = staffing levels 50% to 95%);
     levels below 50% (idle costlier than short) are left out as unrealistic for staffing.
     The zero line is the baseline: above it a plan is cheaper. Vertical hairlines mark
-    the four sourced scenarios.
+    the three sourced scenarios.
     """
     import matplotlib.pyplot as plt
 
@@ -85,8 +88,8 @@ def cost_saving_chart(costs: pd.DataFrame, out_path: Path, period_label: str) ->
         ax.axhline(0, color=INK_2, linewidth=1)  # the baseline itself
         for ratio, name in SCENARIOS.items():
             ax.axvline(ratio, color=GRID, linewidth=1, zorder=0)
-            # Rotated labels inside the plot: Agency (2.5) and Travel (3) sit too close
-            # together for horizontal labels.
+            # Rotated labels inside the plot: the x-axis is log-scaled and crowded at the
+            # left, so horizontal labels would collide with the tick labels.
             ax.annotate(
                 name,
                 (ratio, 0.03),
