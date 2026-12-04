@@ -23,14 +23,10 @@ error), but its uncertainty is predictable, and staffing to it cuts staffing-mis
 (healthdata.gov `anag-cw7u`, public domain): **1,045,406 weekly reports from 5,172 hospitals**,
 2020 to April 2024, pinned by a committed SHA-256. Despite the name, the target is **all-cause**
 occupied inpatient beds (`inpatient_beds_used`), steady near 510,000 a week nationally; COVID-19
-was 28% of beds at the January 2022 peak and about 2% in the test period (Figure 1). Models use
+was 28% of beds at the January 2022 peak and about 2% in the test period (Figure A1). Models use
 no COVID or flu counts. `uv run smartops data` downloads, verifies, ingests with DuckDB (a check
 that every CSV record became a row) and cleans to Parquet; every count below is written to
 `data/clean/counts.json`.
-
-![Figure 1](figures/data_beds_weekly.png)
-
-*Figure 1. Occupied beds summed over all hospitals, with the time split.*
 
 *Table 1. What arrived and what survived.*
 
@@ -80,19 +76,24 @@ Features: momentum, four-week slope, eight-week mean-reversion distance, occupan
 flag, sine/cosine week, state. Fits use seed 42 and training weeks of training hospitals only;
 preprocessors are learned on training rows and frozen before scoring. Persistence misses by
 4.75 beds on validation (hospitals average 106 occupied beds, median 35); seasonal naive misses
-by 12.40 and a four-week mean (added after TA feedback) by 4.92, so persistence is the bar.
+by 12.40 and a four-week mean (added after TA feedback) by 4.92, so persistence is the bar. The
+MLP began as a three-output model (p10/p50/p90) and was widened in place to the 20 levels the
+staffing rule needs, reaching **4.409** validation MAE with no loss of accuracy.
 
 ### 2.2 Uncertainty and staffing
 
 We judge forecasts by the **decision**. A short bed costs `b` (agency fills the gap), an idle
 bed costs `h`; the newsvendor rule staffs to the forecast quantile `b/(b+h)`. We sweep ratios
-1 : 1 to 19 : 1 and report four sourced scenarios: overtime 1.5 : 1, agency 2.5 : 1 (Ban & Rudin,
-2019), travel 3 : 1 and a patient-safety stance 9 : 1. The MLP's quantiles get a per-size-band
+1 : 1 to 19 : 1 and mark three sourced scenarios: overtime 1.5 : 1, agency 2.5 : 1 (Ban &
+Rudin, 2019) and a patient-safety stance 9 : 1. The sweep steps in 5% quantile increments, so
+intermediate ratios such as 3 : 1 are grid points — the ratio implied by the 75th percentile —
+rather than prices we claim a source for. The MLP's quantiles get a per-size-band
 **conformalized quantile-regression** correction (Romano et al., 2019) learned on validation.
-The comparator is persistence plus a **square-root safety margin** `k·√(lag1)` (Halfin & Whitt,
-1981), also fit on validation. Pass checks were fixed in advance: ≥3% lower error than
-persistence, a gain on unseen hospitals, a win at over half of hospitals, and 80% intervals
-covering 77–83% of weeks.
+The comparator is persistence plus a **square-root safety margin** `k·√(lag1)`, fit on
+validation: an M/M/s queue needs `s = R + β·√R` servers to hold its service level, so safety
+capacity grows with `√R`, not with load (Halfin & Whitt, 1981). Pass checks were fixed in
+advance: ≥3% lower error than persistence, a gain on unseen hospitals, a win at over half of
+hospitals, and 80% intervals covering 77–83% of weeks.
 
 ### 2.3 How the data shaped the model, and how the plan changed
 
@@ -101,9 +102,12 @@ covering 77–83% of weeks.
   the clean files: **0 mismatches on all 968,688 rows**.
 - **Recovery keeps small hospitals.** HHS hides only small values, so dropping suppressed targets
   would have removed 8.2% of reports, all low-census weeks; recovery leaves 0.5% unknown.
-- **Count-like data shaped the decision.** Weekly swings grow with the square root of size, so
-  the square-root margin beat percentage, fixed-bed and size-band margins, and calibration had to
-  be done per size band.
+- **That √ scaling shaped the decision.** At the 90% level the square-root margin costs
+  **12.60** idle-bed-weeks per hospital-week against **12.69** for a separate margin per
+  hospital-size band (validation, training hospitals; **12.72** vs **12.85** on test), so the
+  simpler shape is also the better one. Percentage-of-beds and fixed-bed margins were tried
+  and rejected early — the first over-staffs large hospitals, the second is too coarse for
+  small ones — and calibration had to be done per size band for the same scaling reason.
 
 **Plan vs actual.** At the 11/11 check-in the professor and TA warned that one week ahead may not
 beat persistence and suggested the rate of change and a monthly horizon. We reframed the question
@@ -142,7 +146,7 @@ training-hospital and 41,844 unseen-hospital test rows.
 
 **Uncertainty.** The MLP's 80% interval covers **80.2%** of training-hospital and **80.1%** of
 unseen-hospital weeks. After calibration every staffing level from 50% to 95% holds within
-**+1.3 points** of its promise, erring to the safe side (raw MLP was 1.9 points short; Figure 3).
+**+1.3 points** of its promise, erring to the safe side (raw MLP was 1.9 points short; Figure A3).
 
 *Table 3. Test staffing-mismatch cost saved vs persistence + square-root margin.*
 
@@ -151,19 +155,13 @@ unseen-hospital weeks. After calibration every staffing level from 50% to 95% ho
 | 1 : 1 | 50% | 9.5% | 8.0% | 7.9% |
 | 1.5 : 1 (overtime) | 60% | 10.4% | 10.3% | 9.6% |
 | **2.5 : 1 (agency)** | **71.4%** | 11.5% | **12.6%** | **11.5%** |
-| 3 : 1 (travel) | 75% | 11.9% | 13.3% | 12.0% |
+| 3 : 1 | 75% | 11.9% | 13.3% | 12.0% |
 | 9 : 1 (safety) | 90% | 13.3% | **17.2%** | 15.4% |
 
 At the agency ratio the calibrated MLP avoids about **$79k/year of staffing-mismatch cost per
 average hospital** (BLS May-2024 RN wage $47.32/hr, 1 nurse per 5 patients; a cited proxy, not
-audited savings). The costlier a shortage, the more the uncertainty saves (Figure 2); where
+audited savings). The costlier a shortage, the more the uncertainty saves (Figure A2); where
 overtime fills gaps (1.5 : 1) LightGBM + margin is as good, so a point forecast is enough.
-
-| ![Figure 2](figures/test_cost_saving.png) | ![Figure 3](figures/test_calibration.png) |
-|---|---|
-
-*Figure 2 (left): test cost saving vs cost ratio. Figure 3 (right): calibration gap per MLP
-quantile, raw vs calibrated.*
 
 **LLM evaluation (30 hand-labelled cases, one live run).** Cases were picked at seed 42,
 stratified by size × direction × trend; facts were frozen and two labellers wrote the expected
@@ -210,9 +208,21 @@ keys out of code and history.
 
 **Quality gates.** **GitHub Actions** runs `uv sync --locked`, `ruff check`, `ruff format
 --check` and `pytest` (**184 tests**) on every PR and push to main; we merged only after it
-passed. All test-period scoring is gated behind the single `final-test` command. Charts are
-written to `docs/figures/` by code and committed, so this report and the deck quote the same
-files.
+passed. All test-period scoring is gated behind the single `final-test` command, and every
+chart in the appendix is written by committed code rather than by hand.
+
+**Where a course practice changed the result.** Three cases, none hypothetical. (1) *Validation
+discipline caught an inflated claim.* Our first safety margin was a percentage of beds, which
+made the MLP look 55% cheaper than the baseline; because nothing reaches test before validation
+agrees, we found this was an artifact of over-staffing large hospitals, replaced it with the
+square-root margin, and the honest figure became 12.6%. (2) *A pre-registered rule overrode a
+result we liked.* A keep-or-revert rule written before the retrain required a log hospital-size
+feature to improve both models; it helped LightGBM by 0.2% but cost the MLP 0.5–0.7%, so we
+reverted it. (3) *Data validation refused bad input.* The feature step raises unless every lag
+step is exactly 7 days, which is why 9,221 missing hospital-weeks were inserted rather than
+silently differenced across gaps, and the 17-check leakage audit then rebuilt every input from
+the clean files and matched on all 968,688 rows. Version control carried all of this: each part
+was built on its own branch and merged only after a teammate's review and a green CI run.
 
 ## 6. Contributions (not counted toward the page limit)
 
@@ -234,20 +244,73 @@ files.
 Every member reviewed, ran and committed the code they are credited with, and the team takes
 responsibility for all of the project's code, results and claims.
 
-**AI assistance.** Generative AI (Claude Code with Anthropic Claude Opus models; OpenAI Codex) was used as an engineering tool, as the course allows, for drafting code and tests, citation checking,
-documentation and chart code. Every modeling, data and reporting decision was made by the team.
-The LLM explanation interface (§2.4) is a project artifact, separate from coding-assistant use.
-Per-member AI use is listed in [CREDITS.md](../CREDITS.md).
+**AI assistance.** Generative AI was used as an engineering tool, as the course allows, to
+draft code and tests and to check citations. Every modeling, data and reporting decision was
+made by the team, and each member reviewed, ran and committed the code they are credited with.
+The LLM explanation interface (§2.4) is a project artifact, separate from this use.
+
+| Member | Assistant | Used for |
+|---|---|---|
+| Jiyao Wang | Claude Code (Anthropic Claude Opus) | Data-pipeline code and tests; reproduction test; zip build. |
+| Madhav Agrawal | Codex (OpenAI) | Model-ladder and evaluation-harness code; monthly-mean baseline; audits. |
+| Vidhi Kothari | Claude Code (Anthropic Claude Opus) | Uncertainty and staffing code and tests; macOS deadlock diagnosis; citation checking. |
+| Suhani Ingle | *to be completed by Suhani* | *to be completed by Suhani* |
 
 ## 7. References
 
-- Ban, G.-Y., & Rudin, C. (2019). The Big Data Newsvendor. *Operations Research* 67(1). — 2.5 : 1 agency ratio; 1 : 5 nurse : patient ratio.
-- Halfin, S., & Whitt, W. (1981). Heavy-Traffic Limits for Queues with Many Exponential Servers. *Operations Research* 29(3), 567–588. — square-root safety margin.
-- Koenker, R., & Bassett, G. (1978). Regression Quantiles. *Econometrica* 46(1), 33–50. — pinball loss.
-- Romano, Y., Patterson, E., & Candès, E. J. (2019). Conformalized Quantile Regression. arXiv:1905.03222. — the calibration step.
-- Needleman, J. et al. (2011). Nurse Staffing and Inpatient Hospital Mortality. *NEJM*. — context for the 9 : 1 safety stance.
-- US Bureau of Labor Statistics (2025). *Occupational Employment and Wages — May 2024*. — RN wage $47.32/hour.
-- US Fair Labor Standards Act, 29 U.S.C. § 207. — 1.5× overtime rate.
-- US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility* (healthdata.gov `anag-cw7u`). — the data.
+- Ban, G.-Y., & Rudin, C. (2019). The Big Data Newsvendor: Practical Insights from Machine Learning. *Operations Research* 67(1), 90–108. doi:10.1287/opre.2018.1757. — 2.5 : 1 agency-nurse cost ratio; 1 : 5 nurse-to-patient ratio.
+- Halfin, S., & Whitt, W. (1981). Heavy-Traffic Limits for Queues with Many Exponential Servers. *Operations Research* 29(3), 567–588. doi:10.1287/opre.29.3.567. — square-root safety margin (§2.2).
+- Koenker, R., & Bassett, G. (1978). Regression Quantiles. *Econometrica* 46(1), 33–50. doi:10.2307/1913643. — pinball loss, the MLP's training objective.
+- Romano, Y., Patterson, E., & Candès, E. J. (2019). Conformalized Quantile Regression. *Advances in Neural Information Processing Systems* 32 (NeurIPS 2019), 3543–3553. arXiv:1905.03222. — the per-size-band calibration step.
+- Needleman, J., Buerhaus, P., Pankratz, V. S., Leibson, C. L., Stevens, S. R., & Harris, M. (2011). Nurse Staffing and Inpatient Hospital Mortality. *New England Journal of Medicine* 364(11), 1037–1045. doi:10.1056/NEJMsa1001025. — context for the 9 : 1 patient-safety stance.
+- US Bureau of Labor Statistics (2025, April 2). *Occupational Employment and Wages — May 2024* (news release). — RN mean wage $47.32/hour, used only to express results in dollars.
+- US Fair Labor Standards Act, 29 U.S.C. § 207(a)(1), (j). — the 1.5× overtime rate.
+- US Department of Health and Human Services. *COVID-19 Reported Patient Impact and Hospital Capacity by Facility* (healthdata.gov `anag-cw7u`). Public domain. — the data; the exact snapshot is pinned by a committed SHA-256.
 
-Full sources in `docs/sources-and-rationale.md`. Repository: <https://github.com/vidhi-ds-24/SmartOps-Health>
+Code repository: <https://github.com/vidhi-ds-24/SmartOps-Health>
+
+## Appendix: figures (not counted toward the page limit)
+
+Every chart is written by committed code (`staffing_charts.py` for A2–A5,
+`make_data_figure.py` for A1), so the figures, the report and the deck all quote the same
+files. A2 and A3 are the test-period results referenced in §3; A4 and A5 are their validation
+counterparts, which are what the team saw while choosing margins and calibration.
+
+![Figure A1](figures/data_beds_weekly.png)
+
+*Figure A1. Occupied inpatient beds summed over all reporting hospitals, 2020 to April 2024,
+with the train / validation / test time split marked. The target is all-cause occupancy; the
+COVID-19 share peaked near 28% in January 2022 and ran about 2% through the test period.*
+
+![Figure A2](figures/test_cost_saving.png)
+
+*Figure A2. Test period (Jul 2023 – Apr 2024). Staffing-mismatch cost saved against the
+persistence + square-root-margin baseline, swept across short : idle cost ratios from 1 : 1 to
+19 : 1, for training hospitals (left) and unseen hospitals (right); the three sourced scenarios
+are marked on each axis. The calibrated quantile MLP overtakes LightGBM + margin at roughly
+2 : 1, and its lead widens as shortages get costlier — 20% versus 14% at 19 : 1 on training
+hospitals, 18% versus 12% on unseen ones. Below about 2 : 1 the ordering reverses, which is why
+§3 reports a point forecast as sufficient in the overtime scenario.*
+
+![Figure A3](figures/test_calibration.png)
+
+*Figure A3. Test period. Calibration gap — observed minus intended coverage, in percentage
+points — at each of the MLP's 20 quantile levels, raw against per-size-band conformal
+calibration, with the 50–95% staffing range shaded. Zero means a level holds exactly as often
+as it promises. In the staffing range the raw model's worst level runs 1.9 points short on both
+hospital groups, while the calibrated model's worst level sits 1.1 points (training) and 1.3
+points (unseen) above its promise: the correction removes the shortfall and leaves a small
+conservative bias.*
+
+![Figure A4](figures/validation_cost_saving.png)
+
+*Figure A4. The same cost sweep on validation (preliminary, before the final retrain). Margins
+and calibration are learned on validation, so this is the evidence the team acted on; the test
+result in Figure A2 matches or exceeds it at every cost ratio.*
+
+![Figure A5](figures/validation_calibration.png)
+
+*Figure A5. Calibration gap on validation (preliminary). Raw quantiles run up to 3.0 points
+short inside the staffing range at training hospitals and 2.8 points short at unseen hospitals;
+per-size-band calibration pulls the worst level to 0.5 and 0.6 points respectively. This is the
+diagnostic that motivated calibrating per size band rather than once overall.*
