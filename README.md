@@ -324,8 +324,10 @@ silently making the test easier. Row counts, exclusions and SHA256 fingerprints 
       bed-week costs 1 unit; a short one costs the cost ratio.
     - **The staffing rule:** the newsvendor rule says to staff to the forecast quantile
       ratio / (ratio + 1). We score every plan at 20 levels, from 1 : 1 to 19 : 1.
-    - **Four sourced scenarios on that range:** overtime 1.5 : 1; agency 2.5 : 1 (Ban & Rudin,
-      2019); travel nurses about 3 : 1; and a patient-safety stance at 9 : 1.
+    - **Three sourced scenarios on that range:** overtime 1.5 : 1 (FLSA); agency 2.5 : 1
+      (Ban & Rudin, 2019); and a patient-safety stance at 9 : 1. Intermediate ratios such as
+      3 : 1 are ordinary grid points, not prices we claim a source for: published travel-nurse
+      pay is about 2–2.5x staff pay, which is the agency scenario already.
     - **Dollars:** about $1,590 per bed-week (168 hours ÷ 5 patients per nurse × $47.32 BLS
       RN wage). This changes the units, never the ranking.
 - **Comparators and calibration:**
@@ -524,7 +526,7 @@ Margins and the MLP's calibration were learned on validation only.
 | Equal costs (1 : 1) | 50% | **9.5%** | 8.0% | 7.9% |
 | Overtime (1.5 : 1) | 60% | 10.4% | 10.3% | 9.6% |
 | **Agency (2.5 : 1)** | **71.4%** | 11.5% | **12.6%** | **11.5%** |
-| Travel nurses (3 : 1) | 75% | 11.9% | **13.3%** | 12.0% |
+| 3 : 1 (grid point) | 75% | 11.9% | **13.3%** | 12.0% |
 | Safety stance (9 : 1) | 90% | 13.3% | **17.2%** | 15.4% |
 
 - **In dollars:** at the agency ratio, the calibrated MLP avoids about **$79k a year of
