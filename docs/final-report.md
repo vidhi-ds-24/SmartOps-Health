@@ -20,8 +20,8 @@ error), but its uncertainty is predictable, and staffing to it cuts staffing-mis
 **12.6%** at agency-nurse prices.
 
 **Data.** US HHS, *COVID-19 Reported Patient Impact and Hospital Capacity by Facility*
-(healthdata.gov `anag-cw7u`, public domain): **1,045,406 weekly reports from 5,172 hospitals**,
-2020 to April 2024, pinned by a committed SHA-256. Despite the name, the target is **all-cause**
+(healthdata.gov `anag-cw7u`, public domain): **1,045,406 weekly reports from 5,172 hospitals**
+across 56 states and territories, 2020 to April 2024, pinned by a committed SHA-256. Despite the name, the target is **all-cause**
 occupied inpatient beds (`inpatient_beds_used`), steady near 510,000 a week nationally; COVID-19
 was 28% of beds at the January 2022 peak and about 2% in the test period (Figure A1). Models use
 no COVID or flu counts. `uv run smartops data` downloads, verifies, ingests with DuckDB (a check
@@ -52,8 +52,9 @@ exactly 7 days.
 **Splits.** One shared table of **968,688 forecast rows** read by every model. Time split on the
 target week: train 2020-08-02 → 2022-12-25; validation Jan–Jun 2023; test 2023-07-02 →
 2024-04-21 (mostly after the COVID emergency ended, with a normal respiratory season). An
-orthogonal hospital split holds out **1,034 hospitals (20%)** by a seeded hash; they never
-contribute to fitting or early stopping. A shuffled split would leak, because adjacent weeks of
+orthogonal hospital split holds out **1,034 hospitals (20%)** by a seeded hash, leaving 4,138
+for fitting; the held-out hospitals never contribute to fitting or early stopping, though their
+own past occupancy is still available to them as forecast history. A shuffled split would leak, because adjacent weeks of
 one hospital are nearly identical.
 
 ## 2. Method
@@ -69,14 +70,16 @@ complexity is the only variable. Each predicts `change = y − beds_lag1` and th
 | 1 | Persistence | Baseline: `next_week = beds_lag1` |
 | 2 | Momentum | One no-intercept coefficient on `lag1 − lag2` |
 | 3 | Linear | OLS on seven engineered features + one-hot state |
-| 4 | LightGBM | Boosted trees, quantile objective α = 0.5 (median) |
-| 5 | Quantile MLP | 64→32 ReLU net, state embedding, **20** monotone quantile outputs (p5…p95 plus **71.4%**, the agency staffing level), mean pinball loss |
+| 4 | LightGBM | Boosted trees, quantile objective α = 0.5 (median); learning rate 0.03, 31 leaves, early stopping with patience 100 |
+| 5 | Quantile MLP | 64→32 ReLU net with dropout 0.1, state embedding, **20** monotone quantile outputs (p5…p95 plus **71.4%**, the agency staffing level), mean pinball loss |
 
 Features: momentum, four-week slope, eight-week mean-reversion distance, occupancy rate, holiday
 flag, sine/cosine week, state. Fits use seed 42 and training weeks of training hospitals only;
 preprocessors are learned on training rows and frozen before scoring. Persistence misses by
-4.75 beds on validation (hospitals average 106 occupied beds, median 35); seasonal naive misses
-by 12.40 and a four-week mean (added after TA feedback) by 4.92, so persistence is the bar. The
+4.75 beds on validation (hospitals average 106 occupied beds, median 35), and seasonal naive by
+12.40. A four-week-mean baseline, added after the TA check-in, misses by **4.92** against
+persistence's **4.78** on the rows where both are defined (unseen hospitals: 4.79 vs 4.71), so
+even the monthly comparator loses to "same as last week" and persistence is the bar. The
 MLP began as a three-output model (p10/p50/p90) and was widened in place to the 20 levels the
 staffing rule needs, reaching **4.409** validation MAE with no loss of accuracy.
 
@@ -93,7 +96,8 @@ The comparator is persistence plus a **square-root safety margin** `k·√(lag1)
 validation: an M/M/s queue needs `s = R + β·√R` servers to hold its service level, so safety
 capacity grows with `√R`, not with load (Halfin & Whitt, 1981). Pass checks were fixed in
 advance: ≥3% lower error than persistence, a gain on unseen hospitals, a win at over half of
-hospitals, and 80% intervals covering 77–83% of weeks.
+hospitals, and 80% intervals covering 77–83% of weeks. Momentum fails the first of these — its
+2.3% test skill is below the 3% bar — and is reported as a rung that did not earn its place.
 
 ### 2.3 How the data shaped the model, and how the plan changed
 
@@ -177,11 +181,21 @@ open with the direction and main driver in words.
 
 - **Surge weeks defeat every weekly plan.** In the biggest 5% of swings the MLP's 90% plan holds
   56% of the time (persistence + margin: 36%); hospitals still need an on-call or float pool.
+  The model is insurance against swings rather than foresight: across the biggest 10% of swings
+  its staffing is 21–22% cheaper than the baseline, about a fifth off the weeks that hurt most,
+  but it cannot see a shock coming.
 - **Very stable hospitals.** 42% of the calmest quarter do better with persistence; any predicted
   change is error when the census doesn't move.
 - **Large hospitals before calibration.** Raw 90% coverage was 85.3% at >400-bed hospitals;
   per-size-band calibration brings it to 89–91%. Under-protecting the largest hospitals is an
   operational fairness issue, not just a statistical one.
+- **The value is concentrated, so deployment should be too.** 77% of the dollar saving comes
+  from hospitals of more than 50 beds; a 400+-bed hospital avoids roughly $250k a year under our
+  cost assumptions and a 10-bed hospital about $20k, most of which disappears once staff are
+  counted in whole nurses.
+- **Calibration drifts with the season.** On validation the agency-level plan covered only
+  66–68% of weeks in February–March instead of its promised 71%, so the correction should be
+  relearned each season — a cheap step, since it is one number per hospital-size band.
 - **Weekly averages hide daily peaks**, so real shortages are larger than ours; dollar figures
   are a conservative proxy.
 - **Test-set disclosure.** The test period was scored once as a pipeline check and once by an
@@ -192,24 +206,20 @@ open with the direction and main driver in words.
 
 ## 5. Systems and toolchains
 
-The project rebuilds from a clean clone with four commands in about 10 minutes; the LLM part
-needs no API key. **uv** reproduces the environment (locked `uv.lock`, Python 3.12). Data is
-downloaded against a committed `data/raw/SHA256SUMS` and cleaned into Parquet with **DuckDB**;
-data is never committed. The feature table is one Parquet file read by every model, so the
-ladder's fair comparison is enforced at the file level.
+The project rebuilds from a clean clone in about 10 minutes with no API key, and
+`scripts/reproduce.py` runs that pipeline end to end and re-checks every headline number in
+this report and the talk against the files it has just regenerated. **uv** pins the environment (`uv.lock`, Python 3.12);
+data is downloaded against a committed SHA-256, cleaned into Parquet with **DuckDB**, and never
+committed. One Parquet feature table feeds every model, so the ladder's fair comparison is
+enforced at the file level.
 
-Models use **scikit-learn** (linear), **LightGBM** (saved as `lightgbm.txt`) and **PyTorch**
-(quantile MLP checkpoint plus a `manifest.json` with state-to-index map, hyperparameters, feature
-order and SHA-256s). **MLflow** tracks every fit under one parent run per ladder invocation with
-child runs per model, links score runs to their fits, and records failures as `FAILED` runs. The
-evaluated bundle (`models/658490bf…`) is the only one in Git. The LLM interface uses the
-**Anthropic SDK**; replay reads `llm/calls.jsonl` by SHA-256 request key, and a `.env` loader keeps
-keys out of code and history.
-
-**Quality gates.** **GitHub Actions** runs `uv sync --locked`, `ruff check`, `ruff format
---check` and `pytest` (**184 tests**) on every PR and push to main; we merged only after it
-passed. All test-period scoring is gated behind the single `final-test` command, and every
-chart in the appendix is written by committed code rather than by hand.
+Models use **scikit-learn** (linear), **LightGBM** and **PyTorch** (an MLP checkpoint plus a
+`manifest.json` recording the state map, hyperparameters, feature order and SHA-256s).
+**MLflow** tracks each fit under one parent run per ladder invocation, with child runs per
+model and failures recorded as `FAILED`. The LLM layer uses the **Anthropic SDK**; replay reads
+`llm/calls.jsonl` by SHA-256 request key, and a `.env` loader keeps keys out of history.
+**GitHub Actions** runs `uv sync --locked`, `ruff` and `pytest` (**184 tests**) on every pull
+request; all test-period scoring is gated behind the single `final-test` command.
 
 **Where a course practice changed the result.** Three cases, none hypothetical. (1) *Validation
 discipline caught an inflated claim.* Our first safety margin was a percentage of beds, which
