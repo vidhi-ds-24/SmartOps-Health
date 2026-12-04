@@ -130,8 +130,8 @@ A coordinator sees "staff for 514 beds next week" and asks *why*. Design princip
 computes, the LLM only explains.** `facts.py` builds the numbers behind one recommendation; the
 LLM writes 3–5 plain sentences under a prompt that forbids new numbers; `numbers.py` rejects any
 number not in the facts, with one retry and then a deterministic `template.py` fallback. Every
-live call (Claude Opus 5.5) is logged to `llm/calls.jsonl`; **replay is the default**, so graders
-need no API key.
+live call is logged to `llm/calls.jsonl` — all 37 to Anthropic `claude-opus-5-5` on 2026-11-16 —
+and **replay is the default**, so graders need no API key.
 
 ## 3. Results
 
