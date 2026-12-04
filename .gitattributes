@@ -1,0 +1,2 @@
+# Preserve the saved LightGBM model bytes used by the manifest checksum.
+models/**/lightgbm.txt text eol=lf
