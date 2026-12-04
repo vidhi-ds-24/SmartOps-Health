@@ -157,7 +157,7 @@ unseen-hospital weeks. After calibration every staffing level from 50% to 95% ho
 | Cost scenario | Staff to | LightGBM + margin | **Calibrated MLP** | MLP, unseen hosp. |
 |---|---|---:|---:|---:|
 | 1 : 1 | 50% | 9.5% | 8.0% | 7.9% |
-| 1.5 : 1 (overtime) | 60% | 10.4% | 10.3% | 9.6% |
+| 1.5 : 1 (overtime) | 60% | 10.4% | 10.2% | 9.6% |
 | **2.5 : 1 (agency)** | **71.4%** | 11.5% | **12.6%** | **11.5%** |
 | 3 : 1 | 75% | 11.9% | 13.3% | 12.0% |
 | 9 : 1 (safety) | 90% | 13.3% | **17.2%** | 15.4% |
